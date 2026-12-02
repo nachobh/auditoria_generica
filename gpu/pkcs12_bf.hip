@@ -293,26 +293,111 @@ struct P12Info {
     unsigned long long iters; int is256;
 };
 
+/* TLV con soporte BER de longitud indefinida (0x80), el que escriben los
+ * exportadores por streaming (NSS/Firefox, openssl antiguo): el contenido
+ * acaba en el EOC (00 00) que cierra el nivel. Para longitud definida se
+ * comporta igual que der_tlv. */
+static int der_tlv2(const uint8_t* b, size_t n, size_t* pos, uint8_t* tag,
+                    size_t* clen, int* inf) {
+    if (*pos + 2 > n) return 0;
+    *tag = b[*pos];
+    size_t p = *pos + 1;
+    size_t l = b[p++];
+    *inf = 0;
+    if (l == 0x80) {
+        int depth = 1;
+        size_t q = p;
+        while (q + 1 < n) {
+            if (b[q] == 0 && b[q + 1] == 0) { if (--depth == 0) break; q += 2; continue; }
+            size_t l2 = b[q + 1]; size_t r = q + 2;
+            if (l2 == 0x80) { depth++; q = r; continue; }
+            if (l2 & 0x80) {
+                int nb = (int)(l2 & 0x7f);
+                if (nb == 0 || nb > 4 || r + (size_t)nb > n) return 0;
+                l2 = 0;
+                for (int i = 0; i < nb; i++) l2 = (l2 << 8) | b[r++];
+            }
+            if (r + l2 > n) return 0;
+            q = r + l2;
+        }
+        if (depth != 0) return 0;
+        *clen = q - p;
+        *pos = p;
+        *inf = 1;
+        return 1;
+    }
+    if (l & 0x80) {
+        int nb = (int)(l & 0x7f);
+        if (nb == 0 || nb > 4 || p + (size_t)nb > n) return 0;
+        l = 0;
+        for (int i = 0; i < nb; i++) l = (l << 8) | b[p++];
+    }
+    if (p + l > n) return 0;
+    *clen = l;
+    *pos = p;
+    return 1;
+}
+
+/* OCTET STRING construido BER (longitud indefinida troceada): los octetos de
+ * contenido son la concatenación de los hijos 0x04 primitivos. Se copian a un
+ * buffer contiguo (una sola vez por ejecución, no por candidato). */
+static uint8_t* ber_join_chunks(const uint8_t* der, size_t cstart, size_t clen,
+                                size_t* out_len) {
+    size_t q = cstart, end = cstart + clen, total = 0;
+    int nch = 0;
+    while (q + 1 < end) {
+        if (der[q] == 0 && der[q + 1] == 0) break;
+        uint8_t tg; size_t l;
+        if (!der_tlv(der, end, &q, &tg, &l) || tg != 0x04) return NULL;
+        total += l; nch++;
+        q += l;
+    }
+    if (nch == 0 || total == 0 || total > 64u * 1024u * 1024u) return NULL;
+    uint8_t* buf = (uint8_t*)malloc(total);
+    if (!buf) return NULL;
+    size_t off = 0;
+    q = cstart;
+    while (q + 1 < end) {
+        if (der[q] == 0 && der[q + 1] == 0) break;
+        uint8_t tg; size_t l;
+        if (!der_tlv(der, end, &q, &tg, &l) || tg != 0x04) { free(buf); return NULL; }
+        memcpy(buf + off, der + q, l);
+        off += l;
+        q += l;
+    }
+    *out_len = total;
+    return buf;
+}
+
 /* Reconocemos el contenedor que escribe openssl:
  * MacData ::= SEQUENCE { AlgorithmIdentifier, mac, macSalt, [iterations] } */
 static int parse_p12(uint8_t* der, size_t fsz, struct P12Info* o) {
-    size_t pos = 0, len; uint8_t tag;
-    if (!der_tlv(der, fsz, &pos, &tag, &len) || tag != 0x30) return 0;
+    size_t pos = 0, len; uint8_t tag; int inf;
+    if (!der_tlv2(der, fsz, &pos, &tag, &len, &inf) || tag != 0x30) return 0;
     size_t end = pos + len, p = pos;
     { uint8_t tg; size_t l;
       if (!der_tlv(der, end, &p, &tg, &l) || tg != 0x02) return 0;
       p += l; }
     /* authSafe ContentInfo */
     { uint8_t tg; size_t l;
-      if (!der_tlv(der, end, &p, &tg, &l) || tg != 0x30) return 0;
+      if (!der_tlv2(der, end, &p, &tg, &l, &inf) || tg != 0x30) return 0;
       size_t q = p, l1; uint8_t t1g;
       if (!der_tlv(der, p + l, &q, &t1g, &l1) || t1g != 0x06) return 0;
       q += l1;
-      if (!der_tlv(der, p + l, &q, &t1g, &l1) || t1g != 0xa0) return 0;
+      if (!der_tlv2(der, p + l, &q, &t1g, &l1, &inf) || t1g != 0xa0) return 0;
       size_t p2 = q;
-      if (!der_tlv(der, q + l1, &p2, &t1g, &l1) || t1g != 0x04) return 0;
-      o->macdata = der + p2; o->mdLen = l1;
-      p += l; }
+      /* 0x04 = OCTET STRING primitivo; 0x24 = construido (BER de los
+       * exportadores por streaming: trozos 0x04 hijos hasta el EOC) */
+      if (!der_tlv2(der, q + l1, &p2, &t1g, &l1, &inf) || (t1g != 0x04 && t1g != 0x24)) return 0;
+      if (t1g == 0x24 || inf) {
+          uint8_t* buf = ber_join_chunks(der, p2, l1, &l1);
+          if (!buf) return 0;
+          o->macdata = buf; o->mdLen = l1;
+      } else { o->macdata = der + p2; o->mdLen = l1; }
+      p += l;
+      /* tras un elemento BER de longitud indefinida queda su EOC (00 00):
+       * hay que saltarlo para que macData empiece donde debe */
+      if (p + 1 < end && der[p] == 0 && der[p + 1] == 0) p += 2; }
     /* macData: openssl lo escribe como SEQUENCE pelado (0x30); RFC 7292
      * dice [0] EXPLICIT (0xa0). Aceptamos ambos. */
     { uint8_t tg; size_t l;
@@ -361,21 +446,25 @@ static int parse_p12(uint8_t* der, size_t fsz, struct P12Info* o) {
 
 int main(int argc, char** argv) {
     const char* ruta = NULL; const char* cs = NULL;
-    int longitud = 0; unsigned long long maxn = 0, desde = 0;
+    int longitud = 0, comprobar = 0;
+    unsigned long long maxn = 0, desde = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--ruta") && i + 1 < argc) ruta = argv[++i];
         else if (!strcmp(argv[i], "--cs") && i + 1 < argc) cs = argv[++i];
         else if (!strcmp(argv[i], "--longitud") && i + 1 < argc) longitud = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--max") && i + 1 < argc) maxn = strtoull(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--desde") && i + 1 < argc) desde = strtoull(argv[++i], NULL, 10);
-        else { fprintf(stderr, "uso: pkcs12_bf --ruta F --cs CHARS --longitud N [--max M] [--desde I]\n"); return 2; }
+        else if (!strcmp(argv[i], "--comprobar")) comprobar = 1;
+        else { fprintf(stderr, "uso: pkcs12_bf --ruta F [--cs CHARS --longitud N [--max M] [--desde I] | --comprobar]\n"); return 2; }
     }
-    if (!ruta || !cs || longitud < 1 || longitud > MAXPW) {
+    if (!ruta || (!comprobar && (longitud < 1 || longitud > MAXPW))) {
         fprintf(stderr, "[-] faltan argumentos o longitud fuera de 1-%d\n", MAXPW);
         return 2;
     }
-    int csLen = (int)strlen(cs);
-    if (csLen < 2 || csLen > 255) { fprintf(stderr, "[-] juego invalido\n"); return 2; }
+    int csLen = comprobar ? 0 : (int)strlen(cs);
+    if (!comprobar && (cs == NULL || csLen < 2 || csLen > 255)) {
+        fprintf(stderr, "[-] juego invalido\n"); return 2;
+    }
 
     FILE* f = fopen(ruta, "rb");
     if (!f) { fprintf(stderr, "[-] no se puede leer %s\n", ruta); return 2; }
@@ -390,6 +479,12 @@ int main(int argc, char** argv) {
         fprintf(stderr, "[-] PKCS#12 no compatible con la ruta GPU (PBMAC1, sin MAC u otro digest); usa la fuerza bruta de CPU\n");
         free(der);
         return 2;
+    }
+    if (comprobar) {
+        fprintf(stderr, "[i] compatible con GPU (%s, %llu iteraciones)\n",
+                o.is256 ? "SHA-256" : "SHA-1", o.iters);
+        free(der);
+        return 0;
     }
     const uint8_t* macdata = o.macdata; size_t mdLen = o.mdLen;
     const uint8_t* mac = o.mac; const uint8_t* salt = o.salt;

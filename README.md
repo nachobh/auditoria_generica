@@ -1012,13 +1012,19 @@ precalcula en el host): ~760 000 candidatos/s medidos en una Radeon 8060S
 la fuerza bruta de CPU; PBMAC1 y los digests exóticos también se derivan a
 CPU (código 2, nunca un falso negativo). El binario se compila solo la primera
 vez (`~/.cache/kit-auditoria-claves/pkcs12_bf`); `AUDITOR_GPU_CRACK` fuerza
-una ruta alternativa.
+una ruta alternativa. Entiende también el **BER de longitud indefinida** de
+los exportadores por streaming (NSS/Firefox, openssl antiguos — los .p12 de
+la FNMT, por ejemplo), reconstruyendo el contenido troceado antes de calcular
+el MAC.
 
 **CPU+GPU (v1.21.0, opción 5, sólo PKCS#12):** particiona el espacio de
 candidatos por rangos de índice — GPU `[1..84 %]`, CPU `[84 %..100 %]` (el
 ratio sale de los rendimientos por separado; el orden de candidatos es el
 mismo en ambos motores, así que los índices globales son comparables y no se
-prueba nada dos veces). El primero que halla mata al otro. **Ojo con las
+prueba nada dos veces). El primero que halla mata al otro. Antes de partir,
+una **criba previa** (`--comprobar`) descarta ficheros que la GPU no puede
+verificar (PBMAC1, sin MAC, digests exóticos): en ese caso la CPU recorre el
+espacio **completo**, no solo su parte. **Ojo con las
 APU**: en esta máquina (Ryzen AI Max+ 395, memoria LPDDR5x y presupuesto
 eléctrico compartidos) la concurrencia *resta* — medido sobre 100 M de
 candidatos: GPU sola 138 s (724k c/s), CPU sola 814 s (123k c/s), híbrida
