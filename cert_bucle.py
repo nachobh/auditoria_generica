@@ -23,6 +23,41 @@ from concurrent.futures import CancelledError, ProcessPoolExecutor
 
 NOMAC = "nomac"
 
+# OIDs en crudo de RC2-CBC y RC4: si el fichero los usa, la verificación
+# nativa (cryptography) puede no tener provider legacy → ruta openssl.
+_RC_OID = (bytes.fromhex("2a864886f70d0304"), bytes.fromhex("2a864886f70d010504"))
+_P12_NATIVA = None  # (modulo pkcs12, bytes del fichero) si la nativa es segura
+
+
+def _p12_preparar(ruta):
+    """Activa la verificación nativa de PKCS#12 si es segura para este fichero."""
+    global _P12_NATIVA
+    try:
+        from cryptography.hazmat.primitives.serialization import pkcs12
+    except ImportError:
+        return False
+    try:
+        data = open(ruta, "rb").read()
+    except OSError:
+        return False
+    if any(oid in data for oid in _RC_OID):
+        return False
+    _P12_NATIVA = (pkcs12, data)
+    return True
+
+
+def _p12_sonda(ruta):
+    """Una sola llamada a openssl clasifica el fichero antes de la tanda.
+    0 verificable / 2 sin MAC o formato malo; la nativa se activa si procede."""
+    rc, s = _run(["openssl", "pkcs12", "-in", ruta, "-noout", "-passin", "pass:"])
+    if "MAC is absent" in s:
+        return NOMAC
+    if rc != 0 and "Mac verify error" not in s and "unsupported" not in s:
+        return 2
+    if "unsupported" not in s:
+        _p12_preparar(ruta)
+    return 0
+
 
 def _run(cmd, clave=None):
     stdin = (clave + "\n").encode() if clave is not None else None
@@ -36,6 +71,15 @@ def _run(cmd, clave=None):
 
 def verificar(tipo, ruta, clave):
     """0 coincide / 1 no coincide / 2 error de formato / NOMAC sin MAC."""
+    if tipo == "pkcs12" and _P12_NATIVA is not None:
+        pkcs12, data = _P12_NATIVA
+        try:
+            pkcs12.load_key_and_certificates(data, clave.encode("utf-8"))
+            return 0
+        except ValueError:
+            return 1  # sonda inicial validó estructura y MAC: vale por fallo
+        except Exception:
+            return 2
     if tipo == "pkcs12":
         rc, s = _run(["openssl", "pkcs12", "-in", ruta, "-noout",
                       "-passin", "stdin"], clave)
@@ -83,10 +127,19 @@ def verificar(tipo, ruta, clave):
     return 2
 
 
-def trabajo(args):
-    """Se ejecuta en procesos obreros (verificar es a nivel de módulo)."""
-    tipo, ruta, idx, clave = args
-    return idx, clave, verificar(tipo, ruta, clave)
+def trabajo(peticion):
+    """Se ejecuta en procesos obreros sobre un lote de candidatos.
+    Devuelve (idx_hallada|None, clave|None, probados, error|None)."""
+    tipo, ruta, base, claves = peticion
+    for i, clave in enumerate(claves):
+        r = verificar(tipo, ruta, clave)
+        if r == 0:
+            return base + i, clave, i + 1, None
+        if r == NOMAC:
+            return None, None, i + 1, "nomac"
+        if r == 2:
+            return None, None, i + 1, "formato"
+    return None, None, len(claves), None
 
 
 def main():
@@ -103,20 +156,19 @@ def main():
 
     def procesar(fut):
         try:
-            idx, clave, r = fut.result()
+            idx, clave, n, err = fut.result()
         except CancelledError:
             return
-        estado["probados"] += 1
+        estado["probados"] += n
         if estado["hallada"] is None and estado["error"] is None:
-            if r == 0:
+            if idx is not None:
                 estado["hallada"], estado["idx"] = clave, idx
-            elif r == NOMAC:
-                estado["error"] = "nomac"
-            elif r == 2:
-                estado["error"] = "formato"
+            elif err:
+                estado["error"] = err
         n = estado["probados"]
         if estado["hallada"] is None and estado["error"] is None \
-                and n % 10000 == 0:
+                and n - estado.get("visto", 0) >= 10000:
+            estado["visto"] = n
             print(f"  {n} candidatos probados…", file=sys.stderr)
 
     def detenido():
@@ -124,9 +176,25 @@ def main():
                 or estado["tope"])
 
     gen = 0
-    ventana = 4 * par
-    cola = deque()
+    if args.tipo == "pkcs12":
+        sonda = _p12_sonda(args.ruta)
+        if sonda == NOMAC:
+            print("[!] El archivo no contiene un código de integridad (MAC) "
+                  "para verificar la contraseña", file=sys.stderr)
+            return 2
+        if sonda == 2:
+            print("[-] El formato del fichero no es el esperado; compruébalo "
+                  "o cambia de opción", file=sys.stderr)
+            return 2
+    lote_max, ventana = 256, 4 * par
+    cola, lote = deque(), []
     with ProcessPoolExecutor(max_workers=par) as pool:
+        def vaciar_lote():
+            nonlocal lote
+            if lote:
+                cola.append(pool.submit(
+                    trabajo, (args.tipo, args.ruta, gen - len(lote) + 1, lote)))
+                lote = []
         for line in sys.stdin:
             clave = line.rstrip("\r\n")
             if not clave:
@@ -135,11 +203,15 @@ def main():
             if gen > args.max:
                 estado["tope"] = True
                 break
-            cola.append(pool.submit(trabajo, (args.tipo, args.ruta, gen, clave)))
+            lote.append(clave)
+            if len(lote) >= lote_max:
+                vaciar_lote()
             if len(cola) >= ventana:
                 procesar(cola.popleft())
                 if detenido():
                     break
+        if not (estado["hallada"] is not None or estado["error"] is not None):
+            vaciar_lote()
         if detenido():
             for f in cola:
                 f.cancel()
