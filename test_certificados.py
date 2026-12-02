@@ -1,0 +1,151 @@
+"""Tests del submenú «Certificados y claves cifradas» (v1.14.0).
+
+Genera fixtures reales con OpenSSL/ssh-keygen/keytool y navega el menú
+guiado real (grupo 1 → opción 8) con stdin pipeado. La contraseña manual
+requiere tty y queda fuera; diccionario y fuerza bruta se prueban enteros.
+"""
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+AUDITOR = Path(__file__).with_name("auditor_generico.sh")
+PASS = "secreta123"
+
+
+def sh(cmd, cwd=None):
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=120)
+
+
+def menu(entradas, env=None, timeout=60):
+    entorno = dict(os.environ, **(env or {}))
+    return subprocess.run(["bash", str(AUDITOR)], input=entradas,
+                          capture_output=True, text=True, timeout=timeout,
+                          env=entorno)
+
+
+class CertificadosTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.td = tempfile.TemporaryDirectory()
+        d = Path(cls.td.name)
+        assert sh(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-keyout",
+                   str(d / "k.pem"), "-out", str(d / "c.pem"), "-days", "1",
+                   "-nodes", "-subj", "/CN=test"]).returncode == 0
+        assert sh(["openssl", "pkcs12", "-export", "-inkey", str(d / "k.pem"),
+                   "-in", str(d / "c.pem"), "-out", str(d / "t.p12"),
+                   "-passout", f"pass:{PASS}"]).returncode == 0
+        assert sh(["openssl", "pkcs12", "-export", "-inkey", str(d / "k.pem"),
+                   "-in", str(d / "c.pem"), "-out", str(d / "t42.p12"),
+                   "-passout", "pass:42"]).returncode == 0
+        assert sh(["openssl", "pkcs8", "-topk8", "-in", str(d / "k.pem"),
+                   "-out", str(d / "k8enc.pem"),
+                   "-passout", f"pass:{PASS}"]).returncode == 0
+        assert sh(["openssl", "x509", "-in", str(d / "c.pem"), "-outform",
+                   "DER", "-out", str(d / "t.cer")]).returncode == 0
+        assert sh(["openssl", "crl2pkcs7", "-nocrl", "-certfile", str(d / "c.pem"),
+                   "-out", str(d / "t.p7b")]).returncode == 0
+        (d / "wl.txt").write_text(f"mala\notra\n{PASS}\n")
+        (d / "wl_mala.txt").write_text("falsa1\nfalsa2\n")
+        if shutil.which("ssh-keygen"):
+            assert sh(["ssh-keygen", "-t", "ed25519", "-N", PASS, "-f",
+                       str(d / "k_openssh"), "-q"]).returncode == 0
+        if shutil.which("keytool"):
+            assert sh(["keytool", "-genkeypair", "-alias", "t", "-keyalg", "RSA",
+                       "-keystore", str(d / "t.jks"), "-storepass", PASS,
+                       "-keypass", PASS, "-dname", "CN=t", "-validity",
+                       "1"]).returncode == 0
+        cls.d = d
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.td.cleanup()
+
+    def tearDown(self):
+        self.assertEqual(self.proceso.returncode, 0, self.proceso.stderr)
+
+    def navega(self, teclas, env=None):
+        with tempfile.TemporaryDirectory() as estado:
+            base = dict(XDG_STATE_HOME=estado)
+            self.proceso = menu(f"1\n8\n{teclas}", env={**base, **(env or {})})
+
+    def test_menu_ficheros_ofrece_apartado_8(self):
+        self.navega("0\n")
+        self.assertIn("Certificados y claves cifradas", self.proceso.stdout)
+
+    def test_diccionario_pkcs12_hallada(self):
+        self.navega(f"1\n{self.d / 't.p12'}\n2\n{self.d / 'wl.txt'}\n")
+        self.assertIn(f"Contraseña hallada al candidato 3: {PASS}",
+                      self.proceso.stdout + self.proceso.stderr)
+
+    def test_diccionario_pkcs12_no_hallada(self):
+        self.navega(f"1\n{self.d / 't.p12'}\n2\n{self.d / 'wl_mala.txt'}\n")
+        self.assertIn("Ninguna de las 2 contraseñas probadas coincide",
+                      self.proceso.stdout + self.proceso.stderr)
+
+    def test_tope_de_intentos_acotado(self):
+        self.navega(f"1\n{self.d / 't.p12'}\n2\n{self.d / 'wl.txt'}\n",
+                    env={"AUDITOR_CERT_MAX": "2"})
+        salida = self.proceso.stdout + self.proceso.stderr
+        self.assertIn("Límite de 2 intentos alcanzado", salida)
+        self.assertNotIn("hallada", salida)
+
+    def test_diccionario_clave_pem_cifrada(self):
+        self.navega(f"5\n{self.d / 'k8enc.pem'}\n2\n{self.d / 'wl.txt'}\n")
+        self.assertIn(f"Contraseña hallada al candidato 3: {PASS}",
+                      self.proceso.stdout + self.proceso.stderr)
+
+    def test_fuerza_bruta_hallada(self):
+        self.navega(f"1\n{self.d / 't42.p12'}\n3\n1\n3\n")
+        self.assertIn("Contraseña hallada al candidato 53: 42",
+                      self.proceso.stdout + self.proceso.stderr)
+
+    def test_cer_der_veredicto_honesto_sin_contraseña(self):
+        self.navega(f"3\n{self.d / 't.cer'}\n")
+        salida = self.proceso.stdout + self.proceso.stderr
+        self.assertIn("Un certificado X.509 es dato público: no lleva contraseña",
+                      salida)
+        self.assertNotIn("Método ·", self.proceso.stdout)
+
+    def test_p7b_veredicto_honesto_sin_contraseña(self):
+        self.navega(f"4\n{self.d / 't.p7b'}\n")
+        self.assertIn("sólo contiene certificados",
+                      self.proceso.stdout + self.proceso.stderr)
+
+    def test_redeteccion_p12_etiquetado_como_cer(self):
+        self.navega(f"3\n{self.d / 't.p12'}\n2\n{self.d / 'wl.txt'}\n")
+        salida = self.proceso.stdout + self.proceso.stderr
+        self.assertIn("se verificará como tal", salida)
+        self.assertIn(f"Contraseña hallada al candidato 3: {PASS}", salida)
+
+    def test_wordlist_listar_usa_directorio_del_kit(self):
+        with tempfile.TemporaryDirectory() as wls:
+            (Path(wls) / "pequena.txt").write_text("falsa\n")
+            self.navega(f"1\n{self.d / 't.p12'}\n2\nlistar\n1\n",
+                        env={"AUDITOR_WORDLISTS": wls})
+            salida = self.proceso.stdout + self.proceso.stderr
+            self.assertIn("pequena.txt (1 líneas)", salida)
+            self.assertIn("Ninguna de las 1 contraseñas probadas coincide", salida)
+
+    def test_fichero_inexistente_no_rompe_el_menu(self):
+        self.navega("1\n/no/existe.p12\n0\n")
+        self.assertIn("no existe o no se puede leer",
+                      self.proceso.stdout + self.proceso.stderr)
+
+    @unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen no instalado")
+    def test_diccionario_clave_openssh(self):
+        self.navega(f"6\n{self.d / 'k_openssh'}\n2\n{self.d / 'wl.txt'}\n")
+        self.assertIn(f"Contraseña hallada al candidato 3: {PASS}",
+                      self.proceso.stdout + self.proceso.stderr)
+
+    @unittest.skipUnless(shutil.which("keytool"), "keytool no instalado")
+    def test_diccionario_jks(self):
+        self.navega(f"7\n{self.d / 't.jks'}\n2\n{self.d / 'wl.txt'}\n")
+        self.assertIn(f"Contraseña hallada al candidato 3: {PASS}",
+                      self.proceso.stdout + self.proceso.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

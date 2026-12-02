@@ -160,7 +160,8 @@ Modo guiado (menú de tipo de objetivo, ruta y niveles):
 El menú padre agrupa todas las opciones en **1) Auditoría de ficheros**,
 **2) Auditoría WiFi**, **3) Auditoría Web** y **4) Otros**. Cada submenú
 permite volver con `0`; en el menú padre, `0` termina la sesión. Ficheros incluye
-Office, hashes, ZipCrypto, permisos PDF y máscaras; Otros incluye SSH,
+Office, hashes, ZipCrypto, permisos PDF, máscaras y el apartado de certificados
+y claves cifradas; Otros incluye SSH,
 credenciales, WASM, MITM y utilidades (demo, variantes y tests).
 
 Dentro de **Auditoría WiFi** hay cuatro bloques: **Tarjeta de red** (listar
@@ -950,6 +951,32 @@ cd rainbowcrack/bin
 Sólo el hash `md5`, `sha1` y `lm` están soportados por esta versión. El plan del
 auditor añade el trabajo `n5_rainbow_tablas` sólo si hay tablas `.rt` y el hash es
 MD5/SHA1 crudo.
+
+### Certificados y claves cifradas (v1.14.0)
+
+La opción **8) Certificados y claves cifradas** de *Auditoría de ficheros* abre
+un submenú de formatos; cada uno lleva tres métodos: **1) contraseña manual**
+(sólo en terminal interactivo), **2) diccionario/wordlist** (ruta propia o
+`listar` para elegir de `wordlists/`) y **3) fuerza bruta acotada** (juego de
+caracteres × longitud 1-8):
+
+| Tipo | Qué se comprueba | Herramienta |
+|---|---|---|
+| PKCS#12 (`.p12`/`.pfx`) | MAC del contenedor (con `-legacy` si hace falta) | `openssl pkcs12` |
+| X.509 PEM/DER (`.cer`/`.crt`) | veredicto honesto: el certificado es dato público, sin contraseña | `openssl x509` |
+| PKCS#7/CMS (`.p7b`/`.p7c`/`.p7m`) | destinatario de contraseña (pwri); un `.p7b` de sólo certificados se declara sin contraseña | `openssl cms` |
+| Clave privada PEM cifrada (PKCS#8 o RSA/EC tradicional) | descifrado de la clave | `openssl pkey/rsa/ec` |
+| Clave privada OpenSSH | passphrase (avisa si la clave no está cifrada) | `ssh-keygen -y -P` |
+| Java KeyStore (`.jks`) | MAC del almacén | `keytool -list` |
+
+Antes de verificar, el fichero se **reconoce por su contenido** (cabeceras y
+sondas OpenSSL), no por la extensión: si un `.cer` es en realidad un `.p12`
+(típico export de Windows) el auditor avisa y lo trata como PKCS#12. Los
+candidatos nunca se imprimen durante la prueba; la contraseña hallada sí. El
+tope de intentos es `AUDITOR_CERT_MAX` (por defecto 100 000). En OpenSSH, JKS y
+CMS pwri la contraseña viaja como argumento del comando (visible en `ps` para
+otros usuarios locales): son las únicas variantes sin paso de contraseña por
+stdin.
 
 ### Navaja suiza PHP/OWASP (v1.9.0)
 

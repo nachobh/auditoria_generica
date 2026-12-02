@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.13.0"
+VERSION="1.14.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -295,6 +295,7 @@ Ejemplos:
 
 Variables de entorno (opcional):
   AUDITOR_WORDLISTS        directorio con las wordlists (por defecto ./wordlists)
+  AUDITOR_CERT_MAX         tope de intentos en certificados (por defecto 100000)
   AUDITOR_HASHCAT          ruta al binario de hashcat
   AUDITOR_JOHN             ruta al binario de john
   AUDITOR_RULES            directorio de reglas hashcat
@@ -1580,50 +1581,332 @@ menu_wps(){
   done
 }
 
-comprobar_clave_pkcs12(){
-  local ruta clave diagnostico estado
-  ruta=$(preguntar 'Ruta del certificado .p12 o .pfx' '') || return 0
-  [ -n "$ruta" ] || return 0
-  ruta=$(ruta_guiada "$ruta") || return 0
-  [[ "$ruta" = /* ]] || ruta="$PWD/$ruta"
-  if [ ! -f "$ruta" ] || [ ! -r "$ruta" ]; then
-    err 'El fichero no existe o no se puede leer'
+# --- Certificados y claves cifradas: comprobar contraseña (v1.14.0) ---
+CERT_MAX_INTENTOS=${AUDITOR_CERT_MAX:-100000}
+CERT_MSG=''
+
+cert_desc_tipo(){
+  case $1 in
+    pkcs12) printf 'PKCS#12 (.p12 / .pfx)';;
+    x509_pem) printf 'certificado X.509 en PEM';;
+    x509_der) printf 'certificado X.509 en DER';;
+    pkcs7) printf 'PKCS#7/CMS cifrado con contraseña';;
+    pkcs7-plain) printf 'PKCS#7 (.p7b) sólo con certificados';;
+    pemkey) printf 'clave privada cifrada en PEM';;
+    pemkey-abierto) printf 'clave privada sin cifrar';;
+    openssh) printf 'clave privada OpenSSH';;
+    jks) printf 'Java KeyStore (.jks)';;
+    *) printf '%s' "$1";;
+  esac
+}
+
+cert_detectar(){
+  # Adivina el formato real por cabecera y sondas OpenSSL (honesta: unknown si duda)
+  local ruta=$1 cab s
+  cab=$(head -c 15 "$ruta" | od -An -tx1 | tr -d ' \n')
+  case "$cab" in
+    feedfeed*) printf 'jks'; return 0;;
+    6f70656e7373682d6b65792d7631*) printf 'openssh'; return 0;;
+  esac
+  if head -c 512 "$ruta" | grep -aq -- '-----BEGIN'; then
+    if grep -aq 'BEGIN ENCRYPTED PRIVATE KEY\|Proc-Type: 4,ENCRYPTED' "$ruta"; then printf 'pemkey'
+    elif grep -aq 'BEGIN PKCS7' "$ruta"; then
+      if openssl pkcs7 -in "$ruta" -noout >/dev/null 2>&1; then printf 'pkcs7-plain'
+      else printf 'pkcs7'; fi
+    elif grep -aq 'BEGIN CMS' "$ruta"; then printf 'pkcs7'
+    elif grep -aq 'BEGIN OPENSSH PRIVATE KEY' "$ruta"; then printf 'openssh'
+    elif grep -aq 'PRIVATE KEY' "$ruta"; then printf 'pemkey-abierto'
+    elif grep -aq 'BEGIN CERTIFICATE' "$ruta"; then printf 'x509_pem'
+    else printf 'unknown'; fi
     return 0
   fi
-  if ! command -v openssl >/dev/null 2>&1; then
-    err 'Esta opción requiere OpenSSL'
-    return 0
+  s=$(openssl pkcs12 -in "$ruta" -noout -passin pass: 2>&1)
+  if [ $? -eq 0 ] || [[ "$s" = *'Mac verify error'* || "$s" = *unsupported* ]]; then
+    printf 'pkcs12'; return 0
   fi
-  if [ "$DRY" -eq 1 ]; then
-    info 'Simulación: se comprobaría una contraseña introducida en el terminal'
-    return 0
-  fi
+  if openssl x509 -in "$ruta" -inform DER -noout -passin pass: >/dev/null 2>&1; then printf 'x509_der'; return 0; fi
+  if openssl pkcs7 -in "$ruta" -inform DER -noout >/dev/null 2>&1; then printf 'pkcs7-plain'; return 0; fi
+  if openssl asn1parse -inform DER -in "$ruta" 2>/dev/null | head -6 | grep -q 'pkcs7-envelopedData'; then printf 'pkcs7'; return 0; fi
+  printf 'unknown'
+}
+
+cert_openssh_cifrada(){
+  # 0 si la clave OpenSSH (PEM o magic) trae cifrado != none
+  python3 - "$1" <<'PY'
+import base64, re, sys
+raw = open(sys.argv[1], 'rb').read()
+m = re.search(rb'-----BEGIN OPENSSH PRIVATE KEY-----(.*?)-----END', raw, re.S)
+if m:
+    raw = base64.b64decode(b''.join(m.group(1).split()))
+if not raw.startswith(b'openssh-key-v1\x00'):
+    sys.exit(2)
+i = len(b'openssh-key-v1\x00')
+n = int.from_bytes(raw[i:i+4], 'big')
+sys.exit(0 if raw[i+4:i+4+n] != b'none' else 1)
+PY
+}
+
+cert_analizar(){
+  # Veredictos honestos y dependencias antes de lanzar ningún método.
+  # 0 = hay contraseña verificable; 1 = seguir de largo (ya explicado)
+  local tipo=$1
+  case $tipo in
+    x509_pem|x509_der)
+      aviso 'Un certificado X.509 es dato público: no lleva contraseña.'
+      aviso 'La contraseña protege la CLAVE PRIVADA: usa «Clave privada cifrada» con su .key/.pem'
+      return 1;;
+    pkcs7-plain)
+      aviso 'Este PKCS#7 sólo contiene certificados (el .p7b habitual): no lleva contraseña.'
+      aviso 'Si esperabas un fichero cifrado (.p7m/CMS con destinatario de contraseña), comprueba el fichero'
+      return 1;;
+    pemkey-abierto)
+      aviso 'La clave privada no está cifrada: no hay contraseña que comprobar'
+      return 1;;
+    unknown)
+      err 'No reconozco el formato. Soportados: .p12/.pfx, .cer/.crt (PEM o DER), .p7b/.p7c/.p7m, claves PEM cifradas, claves OpenSSH y .jks'
+      return 1;;
+    jks)
+      command -v keytool >/dev/null 2>&1 || { err 'La opción .jks requiere keytool (JDK)'; return 1; }
+      aviso 'En .jks la contraseña viaja como argumento de keytool (visible en ps para otros usuarios locales)'
+      ;;
+    openssh)
+      command -v ssh-keygen >/dev/null 2>&1 || { err 'La opción OpenSSH requiere ssh-keygen'; return 1; }
+      cert_openssh_cifrada "$2"
+      case $? in
+        0) aviso 'En claves OpenSSH la passphrase viaja como argumento de ssh-keygen (visible en ps)';;
+        1) aviso 'La clave OpenSSH no está cifrada: no hay contraseña que comprobar'; return 1;;
+        *) err 'No es una clave OpenSSH válida'; return 1;;
+      esac
+      ;;
+    pkcs7)
+      aviso 'En CMS con destinatario de contraseña la contraseña viaja como argumento de openssl (visible en ps)'
+      ;;
+  esac
+  return 0
+}
+
+cert_verificar(){
+  # cert_verificar TIPO RUTA CLAVE → 0 coincide / 1 no coincide / 2 error (CERT_MSG)
+  local tipo=$1 ruta=$2 clave=$3 s
+  case $tipo in
+    pkcs12)
+      s=$(printf '%s\n' "$clave" | openssl pkcs12 -in "$ruta" -noout -passin stdin 2>&1)
+      if [ $? -ne 0 ] && [[ "$s" = *unsupported* ]]; then
+        s=$(printf '%s\n' "$clave" | openssl pkcs12 -legacy -in "$ruta" -noout -passin stdin 2>&1)
+        [ $? -eq 0 ] && return 0
+      fi
+      [ -z "$s" ] && return 0
+      if [[ "$s" = *'MAC is absent'* ]]; then CERT_MSG='sin-MAC'; return 2; fi
+      if [[ "$s" = *'Mac verify error'* || "$s" = *'pkcs12 demac'* || "$s" = *'wrong password'* ]]; then return 1; fi
+      CERT_MSG='formato'; return 2;;
+    pemkey)
+      printf '%s\n' "$clave" | openssl pkey -in "$ruta" -noout -passin stdin >/dev/null 2>&1 && return 0
+      printf '%s\n' "$clave" | openssl rsa -in "$ruta" -noout -passin stdin >/dev/null 2>&1 && return 0
+      printf '%s\n' "$clave" | openssl ec -in "$ruta" -noout -passin stdin >/dev/null 2>&1 && return 0
+      return 1;;
+    openssh)
+      s=$(ssh-keygen -y -f "$ruta" -P "$clave" 2>&1) && return 0
+      if [[ "$s" = *'incorrect passphrase'* ]]; then return 1; fi
+      CERT_MSG='formato'; return 2;;
+    jks)
+      s=$(keytool -list -keystore "$ruta" -storepass "$clave" 2>&1)
+      if [[ "$s" = *'password was incorrect'* ]]; then return 1; fi
+      if [[ "$s" = *'Your keystore contains'* ]]; then return 0; fi
+      CERT_MSG='formato'; return 2;;
+    pkcs7)
+      openssl cms -decrypt -in "$ruta" -pwri_password "$clave" >/dev/null 2>&1 && return 0
+      openssl cms -decrypt -inform DER -in "$ruta" -pwri_password "$clave" >/dev/null 2>&1 && return 0
+      return 1;;
+    *) CERT_MSG='sin-password'; return 2;;
+  esac
+}
+
+bucle_cert(){
+  # Lee candidatos por stdin (uno por línea) contra TIPO/RUTA. 0 hallada / 1 agotada / 2 error
+  local tipo=$1 ruta=$2 clave n=0 rc
+  while IFS= read -r clave || [ -n "$clave" ]; do
+    [ -n "$clave" ] || continue
+    n=$((n+1))
+    if [ "$n" -gt "$CERT_MAX_INTENTOS" ]; then
+      aviso "Límite de $CERT_MAX_INTENTOS intentos alcanzado (ajusta con AUDITOR_CERT_MAX); sin resultado"
+      return 1
+    fi
+    if [ $((n % 10000)) -eq 0 ]; then printf '  %d candidatos probados…\n' "$n" >&2; fi
+    cert_verificar "$tipo" "$ruta" "$clave"; rc=$?
+    case $rc in
+      0) ok "Contraseña hallada al candidato $n: $clave"; return 0;;
+      2) if [ "$CERT_MSG" = 'sin-MAC' ]; then
+           aviso 'El archivo no contiene un código de integridad (MAC) para verificar la contraseña'
+         else
+           err 'El formato del fichero no es el esperado; compruébalo o cambia de opción'
+         fi
+         return 2;;
+    esac
+  done
+  if [ "$n" -eq 0 ]; then err 'La lista de candidatos está vacía'; return 2; fi
+  aviso "Ninguna de las $n contraseñas probadas coincide"
+  return 1
+}
+
+preguntar_wordlist(){
+  # Ruta de wordlist; responder «listar» muestra las del kit (WL_DIR) y elige por número
+  local r f i=1 sel rc=0
+  local -a wls=()
+  r=$(preguntar 'Ruta de la wordlist (o «listar» para ver las del kit)' '') || return 141
+  case "$r" in
+    listar|Lista|lista|LISTAR)
+      while IFS= read -r f; do wls+=("$f"); done < <(
+        find "$WL_DIR" -maxdepth 1 -type f -name '*.txt' -printf '%f\n' 2>/dev/null | sort)
+      if [ "${#wls[@]}" -eq 0 ]; then err "no hay wordlists en $WL_DIR"; return 2; fi
+      printf 'Wordlists en %s:\n' "$WL_DIR" >&2
+      for f in "${wls[@]}"; do
+        printf '  %d) %s (%s líneas)\n' "$i" "$f" "$(wc -l < "$WL_DIR/$f" 2>/dev/null || echo '?')" >&2
+        i=$((i+1))
+      done
+      sel=$(preguntar 'Número de wordlist' 1) || return 141
+      if ! [[ "$sel" =~ ^[0-9]+$ ]] || [ "$sel" -lt 1 ] || [ "$sel" -gt "$i" ]; then
+        err 'número fuera de rango'; return 2
+      fi
+      printf '%s' "$WL_DIR/${wls[$((sel-1))]}";;
+    *)
+      r=$(ruta_guiada "$r") || return 2
+      printf '%s' "$r";;
+  esac
+}
+
+probar_clave_manual(){
+  local tipo=$1 ruta=$2 clave estado
   if [ ! -t 0 ]; then
     err 'Introduce la contraseña desde un terminal interactivo'
     return 0
   fi
-
-  IFS= read -r -s -p 'Contraseña del archivo (Intro para probarla): ' clave
+  IFS= read -r -s -p 'Contraseña (se comprueba al dar Intro): ' clave
   estado=$?
   printf '\n' >&2
   [ "$estado" -eq 0 ] || return 0
-  diagnostico=$(printf '%s\n' "$clave" | openssl pkcs12 -in "$ruta" -noout -passin stdin 2>&1)
-  estado=$?
-  if [ "$estado" -ne 0 ] && [[ "$diagnostico" = *unsupported* ]]; then
-    diagnostico=$(printf '%s\n' "$clave" | openssl pkcs12 -legacy -in "$ruta" -noout -passin stdin 2>&1)
-    estado=$?
-  fi
+  cert_verificar "$tipo" "$ruta" "$clave"; estado=$?
   unset clave
+  case $estado in
+    0) ok 'La contraseña coincide';;
+    1) aviso 'La contraseña no coincide o el archivo está dañado';;
+    2) if [ "$CERT_MSG" = 'sin-MAC' ]; then
+         aviso 'El archivo no contiene un código de integridad (MAC) para verificar la contraseña'
+       else
+         err 'No se pudo verificar: revisa el formato y la compatibilidad de OpenSSL'
+       fi;;
+  esac
+}
 
-  if [[ "$diagnostico" = *'MAC is absent'* ]]; then
-    aviso 'El archivo no contiene un código de integridad (MAC) para verificar la contraseña'
-  elif [ "$estado" -eq 0 ]; then
-    ok 'La contraseña coincide'
-  elif [[ "$diagnostico" = *'Mac verify error: invalid password?'* ]]; then
-    aviso 'La contraseña no coincide o el archivo está dañado'
-  else
-    err 'OpenSSL no pudo verificar el archivo. Comprueba el formato y la compatibilidad de OpenSSL'
+probar_clave_diccionario(){
+  local tipo=$1 ruta=$2 wl rc=0
+  wl=$(preguntar_wordlist) || rc=$?
+  [ "$rc" -eq 0 ] || return 0
+  [[ "$wl" = /* ]] || wl="$PWD/$wl"
+  if [ ! -f "$wl" ] || [ ! -r "$wl" ]; then
+    err 'La wordlist no existe o no se puede leer'
+    return 0
   fi
+  info "Diccionario contra $(basename -- "$ruta"): límite $CERT_MAX_INTENTOS intentos"
+  bucle_cert "$tipo" "$ruta" < "$wl"
+}
+
+probar_clave_bruta(){
+  local tipo=$1 ruta=$2 conjunto longitud cs espacio
+  printf 'Juegos de caracteres (fuerza bruta acotada):\n  1) dígitos (0-9)\n  2) minúsculas (a-z)\n  3) minúsculas + dígitos\n  4) alfanumérico + símbolos\n'
+  conjunto=$(preguntar 'Juego' 2) || return 0
+  case $conjunto in
+    1) cs='0123456789';;
+    2) cs='abcdefghijklmnopqrstuvwxyz';;
+    3) cs='abcdefghijklmnopqrstuvwxyz0123456789';;
+    4) cs='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 !"#$%&()*+,-./:;<=>?@[]^_{|}~';;
+    *) err 'juego desconocido'; return 0;;
+  esac
+  longitud=$(preguntar 'Longitud máxima (1-8)' 4) || return 0
+  if ! [[ "$longitud" =~ ^[1-8]$ ]]; then err 'longitud entre 1 y 8'; return 0; fi
+  espacio=$(python3 - "$cs" "$longitud" <<'PY'
+import sys
+print(sum(len(sys.argv[1]) ** i for i in range(1, int(sys.argv[2]) + 1)))
+PY
+)
+  info "Espacio de búsqueda: $espacio candidatos (longitudes 1-$longitud)"
+  if [ "$espacio" -gt "$CERT_MAX_INTENTOS" ]; then
+    aviso "Se cortará en $CERT_MAX_INTENTOS intentos (ajusta con AUDITOR_CERT_MAX)"
+  fi
+  python3 - "$cs" "$longitud" "$CERT_MAX_INTENTOS" <<'PY' | bucle_cert "$tipo" "$ruta"
+import itertools, sys
+cs, n, maxn = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+total = 0
+for i in range(1, n + 1):
+    for t in itertools.product(cs, repeat=i):
+        print(''.join(t))
+        total += 1
+        if total >= maxn:
+            sys.exit()
+PY
+}
+
+menu_metodo_cert(){
+  local tipo=$1 ruta=$2 opcion
+  while true; do
+    printf '\n=== Método · %s (%s) ===\n' "$(basename -- "$ruta")" "$(cert_desc_tipo "$tipo")"
+    printf '  1) Introducir la contraseña manualmente\n  2) Diccionario / wordlist\n  3) Fuerza bruta (acotada)\n  0) Volver\n'
+    opcion=$(preguntar 'Método' 0)
+    case $opcion in
+      0) return 0;;
+      1) probar_clave_manual "$tipo" "$ruta";;
+      2) probar_clave_diccionario "$tipo" "$ruta";;
+      3) probar_clave_bruta "$tipo" "$ruta";;
+      *) err "opción desconocida: $opcion";;
+    esac
+  done
+}
+
+menu_certificados(){
+  local -a nombres=('PKCS#12 (.p12 / .pfx)' 'Certificado X.509 en PEM (.cer/.crt/.pem)'
+    'Certificado X.509 en DER (.cer/.crt)' 'PKCS#7/CMS cifrado con contraseña (.p7b/.p7c/.p7m)'
+    'Clave privada cifrada en PEM (PKCS#8 o RSA/EC tradicional)'
+    'Clave privada OpenSSH con passphrase' 'Java KeyStore (.jks)')
+  local -a ids=(pkcs12 x509_pem x509_der pkcs7 pemkey openssh jks)
+  local opcion tipo ruta detectado rc i
+  if ! command -v openssl >/dev/null 2>&1; then
+    err 'Esta opción requiere OpenSSL'
+    return 0
+  fi
+  while true; do
+    printf '\n=== Certificados y claves cifradas ===\n'
+    for ((i=0; i<${#nombres[@]}; i++)); do printf '  %d) %s\n' "$((i+1))" "${nombres[$i]}"; done
+    printf '  0) Volver\n'
+    opcion=$(preguntar 'Tipo' 0)
+    [ "$opcion" = 0 ] && return 0
+    if ! [[ "$opcion" =~ ^[1-9][0-9]*$ ]] || [ "$opcion" -gt "${#ids[@]}" ]; then
+      err "opción desconocida: $opcion"
+      continue
+    fi
+    tipo="${ids[$((opcion-1))]}"
+    rc=0
+    ruta=$(preguntar "Ruta del fichero ($(cert_desc_tipo "$tipo"))" '') || rc=$?
+    [ "$rc" -eq 0 ] || continue
+    [ -n "$ruta" ] || continue
+    rc=0
+    ruta=$(ruta_guiada "$ruta") || rc=$?
+    [ "$rc" -eq 0 ] || continue
+    [[ "$ruta" = /* ]] || ruta="$PWD/$ruta"
+    if [ ! -f "$ruta" ] || [ ! -r "$ruta" ]; then
+      err 'El fichero no existe o no se puede leer'
+      continue
+    fi
+    if [ "$DRY" -eq 1 ]; then
+      info "Simulación: se comprobarían contraseñas contra $ruta"
+      continue
+    fi
+    detectado=$(cert_detectar "$ruta")
+    if [ "$detectado" != "$tipo" ] && [ "$detectado" != unknown ]; then
+      aviso "El fichero tiene pinta de $(cert_desc_tipo "$detectado"): se verificará como tal"
+      tipo="$detectado"
+    fi
+    if ! cert_analizar "$tipo" "$ruta"; then continue; fi
+    menu_metodo_cert "$tipo" "$ruta"
+  done
 }
 
 menu_ficheros(){
@@ -1636,11 +1919,11 @@ menu_ficheros(){
     printf '\n=== Auditoría de ficheros ===\n'
     local i
     for ((i=0; i<${#nombres[@]}; i++)); do printf '  %d) %s\n' "$((i+1))" "${nombres[$i]}"; done
-    printf '  %d) Certificado .p12 / .pfx: comprobar una contraseña\n  0) Volver\n' "$((${#nombres[@]}+1))"
+    printf '  %d) Certificados y claves cifradas: comprobar contraseña (.p12/.pfx, .cer, .p7b, PEM, OpenSSH, .jks)\n  0) Volver\n' "$((${#nombres[@]}+1))"
     opcion=$(preguntar 'Auditoría' 0)
     [ "$opcion" = 0 ] && return 0
     if [ "$opcion" = "$((${#nombres[@]}+1))" ]; then
-      ( set +x +a; comprobar_clave_pkcs12 )
+      ( set +x +a; menu_certificados )
     elif [[ "$opcion" =~ ^[1-9][0-9]*$ ]] && [ "$opcion" -le "${#ids[@]}" ]; then
       ejecutar_ronda "${ids[$((opcion-1))]}"
     else
