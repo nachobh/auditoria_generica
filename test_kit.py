@@ -140,6 +140,28 @@ class KitTests(unittest.TestCase):
             self.assertEqual(proceso.returncode, 0, proceso.stderr)
             self.assertFalse(salida.exists())
 
+    def test_wl_todos_expande_las_listas_del_kit(self):
+        # --wl @todos = todos los *.txt de AUDITOR_WORDLISTS, uno por trabajo
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            wls = base / "wls"
+            wls.mkdir()
+            (wls / "a_uno.txt").write_text("falsa1\n")
+            (wls / "b_dos.txt").write_text("falsa2\n")
+            objetivo = base / "ficticio.xdf"
+            objetivo.write_text("FORMATO FICTICIO\n")
+            env = {**os.environ, "AUDITORIA_DIR": str(base / "salida"),
+                   "AUDITOR_WORDLISTS": str(wls)}
+            proceso = subprocess.run(
+                ["bash", str(SCRIPT), "--tipo", "externo", "--nivel", "1",
+                 "--wl", "@todos", "--dry-run",
+                 "--externo-cmd", f"{sys.executable} -c pass %P", str(objetivo)],
+                env=env, capture_output=True, text=True, timeout=10
+            )
+            self.assertEqual(proceso.returncode, 0, proceso.stderr)
+            self.assertIn("nivel 1: a_uno.txt", proceso.stdout)
+            self.assertIn("nivel 1: b_dos.txt", proceso.stdout)
+
     def test_comprobar_listas_no_crea_directorio(self):
         with tempfile.TemporaryDirectory() as td:
             destino = Path(td) / "sin_descargas"
