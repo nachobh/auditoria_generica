@@ -382,6 +382,41 @@ class GpuTests(unittest.TestCase):
         assert sh(["openssl", "pkcs12", "-export", "-inkey", str(d / "k.pem"),
                    "-in", str(d / "c.pem"), "-out", str(d / "t999.p12"),
                    "-passout", "pass:999"]).returncode == 0
+        # contenedor BER de longitud indefinida (exportadores por streaming
+        # tipo NSS): reempaqueta t42.p12 con SEQUENCE/[0]/OCTET STRING
+        # construidos e indefinidos; el MAC no cambia (mismos octetos de
+        # contenido) y sigue siendo la contraseña «42» (candidato 53)
+        raw = (d / "t42.p12").read_bytes()
+
+        def _tlv(b, i):
+            t = b[i]
+            l = b[i + 1]
+            o = i + 2
+            if l & 0x80:
+                nb = l & 0x7f
+                l = int.from_bytes(b[o:o + nb], "big")
+                o += nb
+            return t, o, l
+
+        _, p, L = _tlv(raw, 0)
+        ver = raw[p:p + 3]
+        _, ci, lci = _tlv(raw, p + 3)
+        _, oidp, lo = _tlv(raw, ci)
+        oid = raw[ci:oidp + lo]
+        _, a0p, _ = _tlv(raw, oidp + lo)
+        _, octp, loct = _tlv(raw, a0p)
+        content = raw[octp:octp + loct]
+        macdata = raw[ci + lci:p + L]
+        half = len(content) // 2
+        trozos = b""
+        for part in (content[:half], content[half:]):
+            lb = len(part).to_bytes(max(1, (len(part).bit_length() + 7) // 8), "big")
+            trozos += b"\x04" + bytes([0x80 | len(lb)]) + lb + part
+        ber = (b"\x30\x80" + ver + b"\x30\x80" + oid + b"\xa0\x80" + b"\x24\x80"
+               + trozos + b"\x00\x00" + b"\x00\x00" + b"\x00\x00" + macdata + b"\x00\x00")
+        (d / "t42_ber.p12").write_bytes(ber)
+        assert sh(["openssl", "pkcs12", "-in", str(d / "t42_ber.p12"), "-nokeys",
+                   "-nocerts", "-passin", "pass:42"]).returncode == 0, "BER inválido"
         cls.d = d
 
     @classmethod
@@ -400,6 +435,14 @@ class GpuTests(unittest.TestCase):
         r = self._lanza(self.d / "t42.p12", "0123456789", 3)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), "42")
+
+    def test_gpu_halla_ber_longitud_indefinida(self):
+        # BER construido (tag 0x24, longitudes 0x80, trozos con EOC): el MAC
+        # se calcula sobre los octetos de contenido reconstruidos
+        r = self._lanza(self.d / "t42_ber.p12", "0123456789", 3)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "42")
+        self.assertIn("candidato 53", r.stderr)
 
     def test_gpu_halla_sha1_legacy(self):
         if not self.legacy:
@@ -458,6 +501,21 @@ class GpuTests(unittest.TestCase):
         salida = self.proceso.stdout + self.proceso.stderr
         self.assertEqual(self.proceso.returncode, 0, self.proceso.stderr)
         self.assertIn("Contraseña hallada al candidato 1110: 999", salida)
+
+    def test_menu_hibrido_gpu_incompatible_cubre_cpu_completo(self):
+        # PBMAC1: la GPU no puede; la criba previa debe dar el espacio
+        # COMPLETO a la CPU (no solo el 16 %) y hallar «42» (candidato 53)
+        if not self.pbmac1:
+            self.skipTest("openssl sin -pbmac1_pbkdf2")
+        with tempfile.TemporaryDirectory() as estado:
+            self.proceso = menu(
+                f"1\n8\n1\n{self.d / 't_pbmac.p12'}\n5\n1\n2\n",
+                env={"XDG_STATE_HOME": estado, "AUDITOR_GPU_CRACK": self.bin})
+        salida = self.proceso.stdout + self.proceso.stderr
+        self.assertEqual(self.proceso.returncode, 0, self.proceso.stderr)
+        self.assertIn("la CPU recorrerá el espacio completo", salida)
+        self.assertIn("CPU recorre el espacio completo 1..110", salida)
+        self.assertIn("Contraseña hallada al candidato 53: 42", salida)
 
 
 if __name__ == "__main__":

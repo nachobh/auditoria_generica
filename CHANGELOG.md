@@ -3,6 +3,26 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.23.0] - 2026-12-02
+### Añadido
+- **Soporte BER de longitud indefinida en el motor GPU** (`--comprobar`
+  también): los exportadores por streaming (NSS/Firefox, openssl antiguos —
+  p. ej. los .p12 de la FNMT) escriben SEQUENCE/[0]/OCTET STRING construidos
+  con longitud `0x80`, EOC `00 00` y el contenido troceado en hijos `0x04`
+  (tag 0x24). El parser del kernel ahora los reconoce: escanea hasta el EOC
+  de cada nivel y reconstruye los octetos de contenido en un buffer contiguo
+  (una copia por ejecución, no por candidato). Estos ficheros daban
+  falsamente «no compatible con la ruta GPU» y se iban a CPU.
+- **Criba previa en la opción híbrida (CPU+GPU)**: antes de partir el espacio
+  se comprueba la compatibilidad del fichero con la GPU (`--comprobar`); si
+  no lo es (PBMAC1, sin MAC, digest exótico), la CPU recorre el espacio
+  COMPLETO en vez de solo su 16 %. Antes el rango GPU moría con código 2 y
+  el «no hallada» se reportaba como si se hubiera probado todo, habiendo
+  quedado el 84 % sin tocar.
+### Cambiado
+- El aviso «resultado parcial» del híbrido solo aparece cuando de verdad
+  quedó un rango sin probar.
+
 ## [1.22.0] - 2026-12-02
 ### Añadido
 - **«Usar todos los diccionarios» al elegir wordlist**: tras `listar`, el

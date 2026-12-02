@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.22.0"
+VERSION="1.23.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -1949,10 +1949,23 @@ PY
     aviso 'espacio demasiado pequeño para partirlo; usa la opción 3 o 4'
     return 0
   fi
+  # criba previa: si el fichero no es compatible con la GPU (PBMAC1, BER
+  # raro, sin MAC), la CPU recorre el espacio COMPLETO — partirlo dejaría
+  # el 84 % sin probar y un «no hallada» engañoso
+  local rc_g=
+  if ! "$bin" --ruta "$ruta" --comprobar 2>/dev/null; then
+    aviso 'la GPU no es compatible con este fichero; la CPU recorrerá el espacio completo'
+    x=0; rc_g=2
+  fi
   gpu_d=$(mktemp -d); cpu_d=$(mktemp -d)
-  info "partición: GPU candidatos 1..$x · CPU candidatos $((x+1))..$total"
-  "$bin" --ruta "$ruta" --cs "$cs" --longitud "$longitud" --max "$x" \
-      >"$gpu_d/out" 2>"$gpu_d/err" & pid_g=$!
+  local pid_g=
+  if [ "$x" -gt 0 ]; then
+    info "partición: GPU candidatos 1..$x · CPU candidatos $((x+1))..$total"
+    "$bin" --ruta "$ruta" --cs "$cs" --longitud "$longitud" --max "$x" \
+        >"$gpu_d/out" 2>"$gpu_d/err" & pid_g=$!
+  else
+    info "CPU recorre el espacio completo 1..$total"
+  fi
   python3 - "$cs" "$longitud" "$x" "$total" <<'PY' | \
   python3 "$SCRIPT_DIR/cert_bucle.py" --tipo pkcs12 --ruta "$ruta" --max 0 \
       --par "${AUDITOR_CERT_PAR:-$(( $(nproc) > 1 ? $(nproc) - 1 : 1 ))}" \
@@ -1997,7 +2010,7 @@ PY
     rc=0
   else
     cat "$gpu_d/err" "$cpu_d/err" >&2
-    [ "$rc_g" = 2 ] && [ "$rc_c" != 2 ] && aviso 'el rango GPU quedó sin probar (fichero o GPU no compatible): resultado parcial'
+    [ "$rc_g" = 2 ] && [ "$rc_c" != 2 ] && [ "$x" -gt 0 ] && aviso 'el rango GPU quedó sin probar (fichero o GPU no compatible): resultado parcial'
     [ "$rc_c" = 2 ] && [ "$rc_g" != 2 ] && aviso 'el rango CPU quedó sin probar: resultado parcial'
     if [ "$rc_g" = 2 ] && [ "$rc_c" = 2 ]; then rc=2; else rc=1; fi
   fi
