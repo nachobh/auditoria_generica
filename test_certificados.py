@@ -220,6 +220,17 @@ class CertificadosTests(unittest.TestCase):
         self.assertEqual(p.stdout.strip(), PASS)  # sólo la contraseña por stdout
         self.assertIn("hallada al candidato 501", p.stderr)
 
+    def test_driver_desde_reporta_indice_global(self):
+        # modo híbrido: el rango CPU desplaza el índice con --desde
+        driver = Path(__file__).with_name("cert_bucle.py")
+        wl = "".join(f"falsa{i}\n" for i in range(500)) + f"{PASS}\n"
+        p = subprocess.run(["python3", str(driver), "--tipo", "pkcs12",
+                            "--ruta", str(self.d / "t.p12"), "--par", "16",
+                            "--desde", "1000"],
+                           input=wl, capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("hallada al candidato 1501", p.stderr)
+
     def test_driver_fichero_sin_mac_no_verificable(self):
         driver = Path(__file__).with_name("cert_bucle.py")
         p = subprocess.run(["python3", str(driver), "--tipo", "pkcs12",
@@ -346,16 +357,21 @@ class GpuTests(unittest.TestCase):
                          "-inkey", str(d / "k.pem"), "-in", str(d / "c.pem"),
                          "-out", str(d / "t_pbmac.p12"),
                          "-passout", "pass:42"]).returncode == 0
+        assert sh(["openssl", "pkcs12", "-export", "-inkey", str(d / "k.pem"),
+                   "-in", str(d / "c.pem"), "-out", str(d / "t999.p12"),
+                   "-passout", "pass:999"]).returncode == 0
         cls.d = d
 
     @classmethod
     def tearDownClass(cls):
         cls.td.cleanup()
 
-    def _lanza(self, ruta, cs, longitud, maxn=None):
+    def _lanza(self, ruta, cs, longitud, maxn=None, desde=None):
         cmd = [self.bin, "--ruta", str(ruta), "--cs", cs, "--longitud", str(longitud)]
         if maxn is not None:
             cmd += ["--max", str(maxn)]
+        if desde is not None:
+            cmd += ["--desde", str(desde)]
         return subprocess.run(cmd, capture_output=True, text=True, timeout=300)
 
     def test_gpu_halla_sha256(self):
@@ -390,6 +406,36 @@ class GpuTests(unittest.TestCase):
         salida = self.proceso.stdout + self.proceso.stderr
         self.assertEqual(self.proceso.returncode, 0, self.proceso.stderr)
         self.assertIn("Contraseña hallada al candidato 53: 42", salida)
+
+    def test_gpu_desde_parte_del_indice(self):
+        # «42» es el candidato 53: desde 52 la halla, desde 53 no
+        r = self._lanza(self.d / "t42.p12", "0123456789", 3, desde=52)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "42")
+        self.assertIn("candidato 53", r.stderr)
+        r = self._lanza(self.d / "t42.p12", "0123456789", 3, desde=53)
+        self.assertEqual(r.returncode, 1, r.stderr)
+
+    def test_menu_hibrido_halla_en_rango_gpu(self):
+        # dígitos/3: total 1110, GPU [1..932] — «42» (53) cae en el rango GPU
+        with tempfile.TemporaryDirectory() as estado:
+            self.proceso = menu(
+                f"1\n8\n1\n{self.d / 't42.p12'}\n5\n1\n3\n",
+                env={"XDG_STATE_HOME": estado, "AUDITOR_GPU_CRACK": self.bin})
+        salida = self.proceso.stdout + self.proceso.stderr
+        self.assertEqual(self.proceso.returncode, 0, self.proceso.stderr)
+        self.assertIn("partición: GPU candidatos 1..932", salida)
+        self.assertIn("Contraseña hallada al candidato 53: 42", salida)
+
+    def test_menu_hibrido_halla_en_rango_cpu(self):
+        # «999» es el candidato 1110: cae en el rango CPU [933..1110]
+        with tempfile.TemporaryDirectory() as estado:
+            self.proceso = menu(
+                f"1\n8\n1\n{self.d / 't999.p12'}\n5\n1\n3\n",
+                env={"XDG_STATE_HOME": estado, "AUDITOR_GPU_CRACK": self.bin})
+        salida = self.proceso.stdout + self.proceso.stderr
+        self.assertEqual(self.proceso.returncode, 0, self.proceso.stderr)
+        self.assertIn("Contraseña hallada al candidato 1110: 999", salida)
 
 
 if __name__ == "__main__":

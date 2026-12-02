@@ -955,12 +955,12 @@ MD5/SHA1 crudo.
 ### Certificados y claves cifradas (v1.14.0)
 
 La opción **8) Certificados y claves cifradas** de *Auditoría de ficheros* abre
-un submenú de formatos; cada uno lleva cuatro métodos: **1) contraseña manual**
+un submenú de formatos; cada uno lleva cinco métodos: **1) contraseña manual**
 (sólo en terminal interactivo), **2) diccionario/wordlist** (ruta propia o
 `listar` para elegir de `wordlists/`), **3) fuerza bruta acotada** (8 juegos
 de caracteres —dígitos, minúsculas, mayúsculas y sus mezclas alfanuméricas y
-con símbolos— × longitud 1-24) y **4) fuerza bruta por GPU** (v1.20.0, sólo
-PKCS#12; ver más abajo):
+con símbolos— × longitud 1-24), **4) fuerza bruta por GPU** y **5) fuerza
+bruta CPU+GPU** (v1.20.0/v1.21.0, sólo PKCS#12; ver más abajo):
 
 | Tipo | Qué se comprueba | Herramienta |
 |---|---|---|
