@@ -23,10 +23,53 @@ from concurrent.futures import CancelledError, ProcessPoolExecutor
 
 NOMAC = "nomac"
 
-# OIDs en crudo de RC2-CBC y RC4: si el fichero los usa, la verificación
-# nativa (cryptography) puede no tener provider legacy → ruta openssl.
-_RC_OID = (bytes.fromhex("2a864886f70d0304"), bytes.fromhex("2a864886f70d010504"))
+# OIDs en crudo: RC2-CBC y RC4 (cryptography puede no tener provider legacy
+# para DESCIFRAR → esos ficheros van por verificación MAC-only de libcrypto,
+# que no necesita el cifrado interno) y PBMAC1 (PKCS12_verify_mac de libcrypto
+# antiguas lo desconoce → esos van por cryptography).
+_RC_OID = (bytes.fromhex("2a864886f70d0304"),     # RC2-CBC (1.2.840.113549.3.4)
+           bytes.fromhex("2a864886f70d0401"),     # arcfour/RC4 (…113549.4.1)
+           bytes.fromhex("2a864886f70d010504"))   # pbeWithMD5AndRC2-CBC (…1.5.4)
+_OID_PBMAC1 = bytes.fromhex("2a864886f70d01050e")  # 1.2.840.113549.1.5.14
 _P12_NATIVA = None  # (modulo pkcs12, bytes del fichero) si la nativa es segura
+_CT_P12 = None      # (libcrypto, puntero PKCS12) para MAC-only in-process
+
+
+def _p12_ctypes_activar(ruta):
+    """Verificación PKCS12_verify_mac (la de crackpkcs12) sin salir del driver.
+    Sólo mira el MAC: vale también para RC2/RC4 legacy sin provider legacy."""
+    global _CT_P12
+    try:
+        import ctypes
+        import ctypes.util
+        lib = ctypes.CDLL(ctypes.util.find_library("crypto") or "libcrypto.so.3")
+        data = open(ruta, "rb").read()
+    except (OSError, AttributeError):
+        return False
+    if _OID_PBMAC1 in data:
+        return False  # libcrypto antiguas no lo soportan aquí: usa cryptography
+    try:
+        lib.BIO_new_mem_buf.restype = ctypes.c_void_p
+        lib.BIO_new_mem_buf.argtypes = (ctypes.c_char_p, ctypes.c_int)
+        lib.BIO_free.argtypes = (ctypes.c_void_p,)
+        lib.d2i_PKCS12_bio.restype = ctypes.c_void_p
+        lib.d2i_PKCS12_bio.argtypes = (ctypes.c_void_p,
+                                       ctypes.POINTER(ctypes.c_void_p))
+        lib.PKCS12_verify_mac.restype = ctypes.c_int
+        lib.PKCS12_verify_mac.argtypes = (ctypes.c_void_p, ctypes.c_char_p,
+                                          ctypes.c_int)
+        lib.ERR_clear_error()
+        bio = lib.BIO_new_mem_buf(data, len(data))
+        if not bio:
+            return False
+        p12 = lib.d2i_PKCS12_bio(bio, None)
+        lib.BIO_free(bio)
+        if not p12:
+            return False
+        _CT_P12 = (lib, p12)
+        return True
+    except (AttributeError, OSError):
+        return False
 
 
 def _p12_preparar(ruta):
@@ -54,6 +97,8 @@ def _p12_sonda(ruta):
         return NOMAC
     if rc != 0 and "Mac verify error" not in s and "unsupported" not in s:
         return 2
+    if _p12_ctypes_activar(ruta):
+        return 0  # MAC-only cubre también los legacy RC2/RC4
     if "unsupported" not in s:
         _p12_preparar(ruta)
     return 0
@@ -71,6 +116,13 @@ def _run(cmd, clave=None):
 
 def verificar(tipo, ruta, clave):
     """0 coincide / 1 no coincide / 2 error de formato / NOMAC sin MAC."""
+    if tipo == "pkcs12" and _CT_P12 is not None:
+        lib, p12 = _CT_P12
+        r = lib.PKCS12_verify_mac(p12, clave.encode("utf-8"), -1)
+        if r == 1:
+            return 0
+        lib.ERR_clear_error()  # la cola de errores crece en cada fallo
+        return 1 if r == 0 else 2
     if tipo == "pkcs12" and _P12_NATIVA is not None:
         pkcs12, data = _P12_NATIVA
         try:

@@ -982,16 +982,20 @@ stdin.
 **Motor:** el diccionario y la fuerza bruta los ejecuta `cert_bucle.py` con un
 charco de **procesos** en paralelo (`AUDITOR_CERT_PAR`, por defecto `nproc`),
 agrupando candidatos en lotes de 256 para amortizar el coste de cola. Para
-PKCS#12 modernos (PBES2/AES, MAC SHA-2/SHA-1, PBMAC1) la verificación es
-**nativa in-process** con `python-cryptography` (backend OpenSSL): se mide
-~90 000 candidatos/s frente a ~400 en serie con openssl en un Ryzen AI Max+
-395; la sonda inicial descarta ficheros sin MAC o de formato malo y los
-ficheros legacy RC2/RC4 (OIDs detectados en el DER), que siguen por la ruta
-openssl con `-legacy`. GPU no hay para estos formatos: hashcat 7 no tiene modo
-PKCS#12, JKS, OpenSSH ni PKCS#7 (el KDF de MAC de PKCS#12 es el PRF propio de
-la RFC 7292, no PBKDF2 genérico), y la compilación local de john es OMP sin
-OpenCL; en OpenSSH el límite es el propio bcrypt del formato (~130 ms de CPU
-por candidato), no el motor.
+PKCS#12 la verificación es **in-process** en tres niveles: (1) `libcrypto` por
+ctypes con `PKCS12_verify_mac` — el mismo atajo que usa
+[crackpkcs12](https://github.com/crackpkcs12/crackpkcs12): comprobar sólo el
+MAC, sin descifrar ni parsear, lo que además libera de provider legacy a los
+ficheros RC2/RC4 (`-legacy` de Windows); (2) `python-cryptography` para
+ficheros PBMAC1 (RFC 8696), que `PKCS12_verify_mac` de libcrypto antiguas no
+conoce; (3) openssl CLI como último recurso. Medido en un Ryzen AI Max+ 395:
+~146 000 candidatos/s en régimen estable (crackpkcs12 0.2.11, compilado aquí,
+hace ~110 000; openssl en serie ~400). La sonda inicial descarta ficheros sin
+MAC o de formato malo antes de la tanda. GPU no hay para estos formatos:
+hashcat 7 no tiene modo PKCS#12, JKS, OpenSSH ni PKCS#7 (el KDF de MAC de
+PKCS#12 es el PRF propio de la RFC 7292, no PBKDF2 genérico), y la
+compilación local de john es OMP sin OpenCL; en OpenSSH el límite es el propio
+bcrypt del formato (~130 ms de CPU por candidato), no el motor.
 
 ### Navaja suiza PHP/OWASP (v1.9.0)
 

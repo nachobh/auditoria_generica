@@ -3,6 +3,21 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.18.0] - 2026-12-02
+### Añadido
+- **Verificación MAC-only de PKCS#12 vía ctypes a libcrypto** en
+  `cert_bucle.py`, el atajo de [crackpkcs12](https://github.com/crackpkcs12/crackpkcs12)
+  (`PKCS12_verify_mac`) integrado en el driver sin acoplar el binario GPL:
+  no descifra ni parsea el fichero por candidato y funciona con legacy
+  RC2/RC4 sin provider legacy. Los ficheros PBMAC1 (OID 1.2.840.113549.1.5.14
+  en el DER) quedan excluidos del atajo y los sigue cubriendo
+  `python-cryptography`. Medido ~146 000 c/s en régimen estable (crackpkcs12
+  0.2.11 compilado en esta máquina: ~110 000; v1.17 cryptography completo:
+  ~90 000; openssl en serie: ~400).
+### Cambiado
+- Los legacy RC2/RC4 ya no esperan a openssl `-legacy` candidato a candidato:
+  se verifican al instante por MAC-only (test `test_legacy_rc2_hallada_por_mac_only`).
+
 ## [1.17.0] - 2026-12-02
 ### Añadido
 - **Verificación nativa in-process de PKCS#12** en `cert_bucle.py` usando
