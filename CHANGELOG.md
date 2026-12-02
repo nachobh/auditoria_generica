@@ -3,6 +3,16 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.23.3] - 2026-12-02
+### Cambiado
+- El aviso «espacio de busqueda desborda 64 bits» del motor GPU dice ahora
+  la **longitud máxima admisible para el juego elegido** (la GPU numera
+  candidatos en 64 bits: dígitos 19, minúsculas o mayúsculas 13,
+  minúsculas+dígitos 12, mayúsculas+minúsculas 11, +dígitos 10, +símbolos 9).
+  Solo afecta a la opción 4 sin tope (`AUDITOR_CERT_MAX=0`); el modo
+  híbrido y los topes explícitos pasan `--max` y la saturación de 64 bits
+  les es inofensiva.
+
 ## [1.23.2] - 2026-12-02
 ### Arreglado
 - **El motor GPU bajo `sudo` usaba un binario rancio**: con `sudo`, `$HOME`
