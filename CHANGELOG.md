@@ -3,6 +3,28 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.21.0] - 2026-12-02
+### Añadido
+- **Fuerza bruta CPU+GPU particionada (opción 5 del submenú certificados,
+  sólo PKCS#12)**: GPU y CPU recorren rangos disjuntos del MISMO espacio de
+  candidatos (ambos enumeran en el mismo orden, índices globales comparables
+  con las opciones 3 y 4). El binario GPU acepta `--desde I` y satura el
+  conteo en vez de errorar cuando `--max` acota antes del desbordamiento; el
+  driver CPU acepta `--desde I` como desplazamiento de índice; el coordinador
+  bash lanza ambos, el primero que halla mata al otro y el `--par` de CPU
+  baja a nproc-1 para no canibalizar el hilo que alimenta la GPU. El ratio
+  de partición 84/16 sale de los rendimientos medidos por separado.
+### Cambiado
+- `probar_clave_gpu` pasa a compartir la resolución del binario con la nueva
+  ruta híbrida (`bin_gpu`).
+### Nota honesta
+- En esta máquina (APU Ryzen AI Max+ 395, GPU y CPU comparten memoria y
+  presupuesto térmico) la ejecución concurrente NO suma: medido 100M
+  candidatos, GPU sola 138 s (724k c/s), CPU sola ~690 s (145k c/s),
+  híbrida 181 s (553k c/s) — ambas partes se degradan (GPU 724→464k,
+  CPU 145→88k). La opción 5 rinde en máquinas con GPU discreta; en esta APU
+  la opción 4 sigue siendo la más rápida.
+
 ## [1.20.0] - 2026-12-02
 ### Añadido
 - **Fuerza bruta PKCS#12 por GPU (opción 4 del submenú certificados)** con un

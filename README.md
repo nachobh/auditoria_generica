@@ -1011,6 +1011,17 @@ CPU (código 2, nunca un falso negativo). El binario se compila solo la primera
 vez (`~/.cache/kit-auditoria-claves/pkcs12_bf`); `AUDITOR_GPU_CRACK` fuerza
 una ruta alternativa.
 
+**CPU+GPU (v1.21.0, opción 5, sólo PKCS#12):** particiona el espacio de
+candidatos por rangos de índice — GPU `[1..84 %]`, CPU `[84 %..100 %]` (el
+ratio sale de los rendimientos por separado; el orden de candidatos es el
+mismo en ambos motores, así que los índices globales son comparables y no se
+prueba nada dos veces). El primero que halla mata al otro. **Ojo con las
+APU**: en esta máquina (Ryzen AI Max+ 395, memoria y presupuesto térmico
+compartidos) la concurrencia *resta* — medido sobre 100 M de candidatos: GPU
+sola 138 s, CPU sola ~690 s, híbrida 181 s (ambas partes se degradan al
+competir). En un equipo con GPU discreta la opción 5 sí suma; aquí, para
+PKCS#12, la opción 4 sigue siendo la más rápida.
+
 ### Navaja suiza PHP/OWASP (v1.9.0)
 
 - **`--modo java-audit` / `--modo jvm`**: auditoría local no destructiva de
