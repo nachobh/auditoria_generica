@@ -957,8 +957,9 @@ MD5/SHA1 crudo.
 La opción **8) Certificados y claves cifradas** de *Auditoría de ficheros* abre
 un submenú de formatos; cada uno lleva tres métodos: **1) contraseña manual**
 (sólo en terminal interactivo), **2) diccionario/wordlist** (ruta propia o
-`listar` para elegir de `wordlists/`) y **3) fuerza bruta acotada** (juego de
-caracteres × longitud 1-8):
+`listar` para elegir de `wordlists/`) y **3) fuerza bruta acotada** (8 juegos
+de caracteres —dígitos, minúsculas, mayúsculas y sus mezclas alfanuméricas y
+con símbolos— × longitud 1-24):
 
 | Tipo | Qué se comprueba | Herramienta |
 |---|---|---|

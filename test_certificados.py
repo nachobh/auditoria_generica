@@ -40,6 +40,9 @@ class CertificadosTests(unittest.TestCase):
         assert sh(["openssl", "pkcs12", "-export", "-inkey", str(d / "k.pem"),
                    "-in", str(d / "c.pem"), "-out", str(d / "t42.p12"),
                    "-passout", "pass:42"]).returncode == 0
+        assert sh(["openssl", "pkcs12", "-export", "-inkey", str(d / "k.pem"),
+                   "-in", str(d / "c.pem"), "-out", str(d / "tB.p12"),
+                   "-passout", "pass:B"]).returncode == 0
         assert sh(["openssl", "pkcs8", "-topk8", "-in", str(d / "k.pem"),
                    "-out", str(d / "k8enc.pem"),
                    "-passout", f"pass:{PASS}"]).returncode == 0
@@ -101,6 +104,21 @@ class CertificadosTests(unittest.TestCase):
         self.navega(f"1\n{self.d / 't42.p12'}\n3\n1\n3\n")
         self.assertIn("Contraseña hallada al candidato 53: 42",
                       self.proceso.stdout + self.proceso.stderr)
+
+    def test_fuerza_bruta_juego_mayusculas(self):
+        self.navega(f"1\n{self.d / 'tB.p12'}\n3\n4\n1\n")
+        self.assertIn("Contraseña hallada al candidato 2: B",
+                      self.proceso.stdout + self.proceso.stderr)
+
+    def test_fuerza_bruta_longitud_24_se_muestra_y_se_acota(self):
+        # «42» nunca sale con el juego de mayúsculas: se agota el tope de 3
+        self.navega(f"1\n{self.d / 't42.p12'}\n3\n4\n24\n",
+                    env={"AUDITOR_CERT_MAX": "3"})
+        salida = self.proceso.stdout + self.proceso.stderr
+        self.assertIn("Espacio de búsqueda: 9.47e+33 candidatos (longitudes 1-24)",
+                      salida)
+        self.assertIn("Se cortará en 3 intentos", salida)
+        self.assertIn("Ninguna de las 3 contraseñas probadas coincide", salida)
 
     def test_cer_der_veredicto_honesto_sin_contraseña(self):
         self.navega(f"3\n{self.d / 't.cer'}\n")

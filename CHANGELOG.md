@@ -3,6 +3,14 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.15.0] - 2026-12-02
+### Cambiado
+- **Fuerza bruta de certificados**: ocho juegos de caracteres (dígitos,
+  minúsculas, mayúsculas y todas las mezclas alfanuméricas, con y sin
+  símbolos) y longitud máxima hasta 24 (el espacio de búsqueda se muestra en
+  notación científica cuando supera 10^9; sigue acotado por
+  `AUDITOR_CERT_MAX`).
+
 ## [1.14.0] - 2026-12-02
 ### Añadido
 - **Apartado 8 del menú de ficheros → submenú de certificados y claves

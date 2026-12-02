@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.14.0"
+VERSION="1.15.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -1812,24 +1812,36 @@ probar_clave_diccionario(){
 
 probar_clave_bruta(){
   local tipo=$1 ruta=$2 conjunto longitud cs espacio
-  printf 'Juegos de caracteres (fuerza bruta acotada):\n  1) dígitos (0-9)\n  2) minúsculas (a-z)\n  3) minúsculas + dígitos\n  4) alfanumérico + símbolos\n'
+  printf 'Juegos de caracteres (fuerza bruta acotada):\n  1) dígitos (0-9)\n  2) minúsculas (a-z)\n  3) minúsculas + dígitos\n  4) mayúsculas (A-Z)\n  5) mayúsculas + dígitos\n  6) mayúsculas + minúsculas\n  7) mayúsculas + minúsculas + dígitos\n  8) mayúsculas + minúsculas + dígitos + símbolos\n'
   conjunto=$(preguntar 'Juego' 2) || return 0
   case $conjunto in
     1) cs='0123456789';;
     2) cs='abcdefghijklmnopqrstuvwxyz';;
     3) cs='abcdefghijklmnopqrstuvwxyz0123456789';;
-    4) cs='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 !"#$%&()*+,-./:;<=>?@[]^_{|}~';;
+    4) cs='ABCDEFGHIJKLMNOPQRSTUVWXYZ';;
+    5) cs='ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';;
+    6) cs='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';;
+    7) cs='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';;
+    8) cs='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 !"#$%&()*+,-./:;<=>?@[]^_{|}~';;
     *) err 'juego desconocido'; return 0;;
   esac
-  longitud=$(preguntar 'Longitud máxima (1-8)' 4) || return 0
-  if ! [[ "$longitud" =~ ^[1-8]$ ]]; then err 'longitud entre 1 y 8'; return 0; fi
+  longitud=$(preguntar 'Longitud máxima (1-24)' 4) || return 0
+  if ! [[ "$longitud" =~ ^([1-9]|1[0-9]|2[0-4])$ ]]; then err 'longitud entre 1 y 24'; return 0; fi
   espacio=$(python3 - "$cs" "$longitud" <<'PY'
 import sys
 print(sum(len(sys.argv[1]) ** i for i in range(1, int(sys.argv[2]) + 1)))
 PY
 )
-  info "Espacio de búsqueda: $espacio candidatos (longitudes 1-$longitud)"
-  if [ "$espacio" -gt "$CERT_MAX_INTENTOS" ]; then
+  espacio_txt=$(python3 - "$espacio" <<'PY'
+import sys
+k = int(sys.argv[1])
+print(f"{k:.2e}" if k >= 10**9 else f"{k:,}")
+PY
+)
+  info "Espacio de búsqueda: $espacio_txt candidatos (longitudes 1-$longitud)"
+  # bash -gt desborda int64 con espacios de 10^19+; la comparación va en Python
+  if python3 -c 'import sys; sys.exit(0 if int(sys.argv[1]) > int(sys.argv[2]) else 1)' \
+       "$espacio" "$CERT_MAX_INTENTOS"; then
     aviso "Se cortará en $CERT_MAX_INTENTOS intentos (ajusta con AUDITOR_CERT_MAX)"
   fi
   python3 - "$cs" "$longitud" "$CERT_MAX_INTENTOS" <<'PY' | bucle_cert "$tipo" "$ruta"
