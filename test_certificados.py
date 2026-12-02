@@ -50,6 +50,10 @@ class CertificadosTests(unittest.TestCase):
                              "-inkey", str(d / "k.pem"), "-in",
                              str(d / "c.pem"), "-out", str(d / "t_legacy.p12"),
                              "-passout", f"pass:{PASS}"]).returncode == 0
+        cls.con_pbmac1 = sh(["openssl", "pkcs12", "-export", "-pbmac1_pbkdf2",
+                             "-inkey", str(d / "k.pem"), "-in",
+                             str(d / "c.pem"), "-out", str(d / "t_pbmac.p12"),
+                             "-passout", f"pass:{PASS}"]).returncode == 0
         assert sh(["openssl", "pkcs8", "-topk8", "-in", str(d / "k.pem"),
                    "-out", str(d / "k8enc.pem"),
                    "-passout", f"pass:{PASS}"]).returncode == 0
@@ -171,15 +175,32 @@ class CertificadosTests(unittest.TestCase):
     def test_nativa_pkcs12_se_activa_con_aes(self):
         import cert_bucle
         cert_bucle._P12_NATIVA = None
+        cert_bucle._CT_P12 = None
         self.assertEqual(cert_bucle._p12_sonda(str(self.d / "t.p12")), 0)
-        self.assertIsNotNone(cert_bucle._P12_NATIVA)
+        self.assertTrue(cert_bucle._CT_P12 is not None
+                        or cert_bucle._P12_NATIVA is not None)
         self.assertEqual(cert_bucle.verificar("pkcs12", str(self.d / "t.p12"),
                                               PASS), 0)
         self.assertEqual(cert_bucle.verificar("pkcs12", str(self.d / "t.p12"),
                                               "nope"), 1)
+        cert_bucle._CT_P12 = None
         cert_bucle._P12_NATIVA = None
 
-    def test_legacy_rc2_hallada_por_fallback_openssl(self):
+    def test_pbmac1_hallada_por_ruta_nativa(self):
+        if not getattr(self, "con_pbmac1", False):
+            self.skipTest("openssl sin -pbmac1_pbkdf2")
+        import cert_bucle
+        cert_bucle._CT_P12 = None
+        cert_bucle._P12_NATIVA = None
+        self.assertEqual(cert_bucle._p12_sonda(str(self.d / "t_pbmac.p12")), 0)
+        self.assertIsNone(cert_bucle._CT_P12)  # PBMAC1 excluye el atajo ctypes
+        self.assertIsNotNone(cert_bucle._P12_NATIVA)
+        self.assertEqual(cert_bucle.verificar("pkcs12",
+                                              str(self.d / "t_pbmac.p12"),
+                                              PASS), 0)
+        cert_bucle._P12_NATIVA = None
+
+    def test_legacy_rc2_hallada_por_mac_only(self):
         if not self.con_legacy:
             self.skipTest("openssl sin provider legacy")
         driver = Path(__file__).with_name("cert_bucle.py")
