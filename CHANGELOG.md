@@ -3,6 +3,15 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.13.0] - 2026-11-19
+### Añadido
+- `java-audit` (`--modo jvm`): auditoría local no destructiva de Java4Shell
+  CVE-2026-114938: inventario JVM, comparación de versiones corregidas,
+  arquitectura y flags AVX-512, `UseBASE64Intrinsics`, JVM activas y revisión
+  estática opcional de usos de Base64/configuración de proyecto. No envía
+  payload de explotación que pueda causar DoS/RCE; documenta las limitaciones
+  del veredicto y reinicio necesario tras parchear.
+
 ## [1.6.0] - 2026-10-22
 ### Añadido
 - **Navegador de capturas**: en cualquier prompt de ruta de la auditoría
