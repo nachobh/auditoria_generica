@@ -26,6 +26,58 @@ def menu(entradas, env=None, timeout=60):
                           env=entorno)
 
 
+_GPU_ESTADO = {"bin": None, "intentado": False}
+
+
+def gpu_binario():
+    """Ruta del motor GPU HIP compilado, o None si no hay ROCm o la GPU está
+    ocupada. Compila gpu/pkcs12_bf.hip una sola vez por ejecución de tests;
+    con AUDITOR_GPU_CRACK definido se usa ese binario directamente.
+
+    Si la GPU está por encima del 50 % de uso (inferencia u otra tarea) se
+    salta el test: no queremos pelearnos con el trabajo en curso.
+    """
+    if _GPU_ESTADO["intentado"]:
+        return _GPU_ESTADO["bin"]
+    _GPU_ESTADO["intentado"] = True
+    if os.environ.get("AUDITOR_GPU_CRACK"):
+        _GPU_ESTADO["bin"] = os.environ["AUDITOR_GPU_CRACK"]
+        return _GPU_ESTADO["bin"]
+    hip = Path(__file__).with_name("gpu") / "pkcs12_bf.hip"
+    if not hip.exists() or shutil.which("hipcc") is None:
+        return None
+    try:
+        import re
+        uso = subprocess.run(["rocm-smi", "--showuse"], capture_output=True,
+                             text=True, timeout=15).stdout
+        m = re.search(r"^\s*0\s+(\d+)", uso, re.M)
+        if m and int(m.group(1)) > 50:
+            return None
+    except Exception:
+        pass
+    destino = Path(tempfile.gettempdir()) / "pkcs12_bf_test"
+    if not (destino.exists()
+            and destino.stat().st_mtime >= hip.stat().st_mtime):
+        import re
+        gfx = None
+        try:
+            ri = subprocess.run(["rocminfo"], capture_output=True,
+                                text=True, timeout=30)
+            m = re.search(r"gfx[0-9a-z]+", ri.stdout)
+            if m:
+                gfx = m.group(0)
+        except Exception:
+            pass
+        cmd = ["hipcc", "-O2"]
+        if gfx:
+            cmd.append("--offload-arch=" + gfx)
+        cmd += ["-Wl,-rpath,/opt/rocm/lib", "-o", str(destino), str(hip)]
+        if subprocess.run(cmd, capture_output=True, text=True).returncode != 0:
+            return None
+    _GPU_ESTADO["bin"] = str(destino)
+    return _GPU_ESTADO["bin"]
+
+
 class CertificadosTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -54,6 +106,11 @@ class CertificadosTests(unittest.TestCase):
                              "-inkey", str(d / "k.pem"), "-in",
                              str(d / "c.pem"), "-out", str(d / "t_pbmac.p12"),
                              "-passout", f"pass:{PASS}"]).returncode == 0
+        cls.con_legacy_dig42 = sh(["openssl", "pkcs12", "-export", "-legacy",
+                                   "-inkey", str(d / "k.pem"), "-in",
+                                   str(d / "c.pem"), "-out",
+                                   str(d / "t42_legacy.p12"),
+                                   "-passout", "pass:42"]).returncode == 0
         assert sh(["openssl", "pkcs8", "-topk8", "-in", str(d / "k.pem"),
                    "-out", str(d / "k8enc.pem"),
                    "-passout", f"pass:{PASS}"]).returncode == 0
@@ -261,6 +318,78 @@ class CertificadosTests(unittest.TestCase):
         self.navega(f"7\n{self.d / 't.jks'}\n2\n{self.d / 'wl.txt'}\n")
         self.assertIn(f"Contraseña hallada al candidato 3: {PASS}",
                       self.proceso.stdout + self.proceso.stderr)
+
+
+class GpuTests(unittest.TestCase):
+    """Fuerza bruta GPU (kernel HIP) sobre PKCS#12. Se salta sin ROCm, sin
+    hipcc o con la GPU ocupada (>50 %). Mismo orden de candidatos que CPU:
+    «42» es el candidato 53 con dígitos/longitud 3."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.bin = gpu_binario()
+        if not cls.bin:
+            raise unittest.SkipTest("motor GPU no disponible (ROCm/hipcc o GPU ocupada)")
+        cls.td = tempfile.TemporaryDirectory()
+        d = Path(cls.td.name)
+        assert sh(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-keyout",
+                   str(d / "k.pem"), "-out", str(d / "c.pem"), "-days", "1",
+                   "-nodes", "-subj", "/CN=test"]).returncode == 0
+        assert sh(["openssl", "pkcs12", "-export", "-inkey", str(d / "k.pem"),
+                   "-in", str(d / "c.pem"), "-out", str(d / "t42.p12"),
+                   "-passout", "pass:42"]).returncode == 0
+        cls.legacy = sh(["openssl", "pkcs12", "-export", "-legacy", "-inkey",
+                         str(d / "k.pem"), "-in", str(d / "c.pem"), "-out",
+                         str(d / "t42_legacy.p12"),
+                         "-passout", "pass:42"]).returncode == 0
+        cls.pbmac1 = sh(["openssl", "pkcs12", "-export", "-pbmac1_pbkdf2",
+                         "-inkey", str(d / "k.pem"), "-in", str(d / "c.pem"),
+                         "-out", str(d / "t_pbmac.p12"),
+                         "-passout", "pass:42"]).returncode == 0
+        cls.d = d
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.td.cleanup()
+
+    def _lanza(self, ruta, cs, longitud, maxn=None):
+        cmd = [self.bin, "--ruta", str(ruta), "--cs", cs, "--longitud", str(longitud)]
+        if maxn is not None:
+            cmd += ["--max", str(maxn)]
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+
+    def test_gpu_halla_sha256(self):
+        r = self._lanza(self.d / "t42.p12", "0123456789", 3)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "42")
+
+    def test_gpu_halla_sha1_legacy(self):
+        if not self.legacy:
+            self.skipTest("openssl sin provider legacy")
+        r = self._lanza(self.d / "t42_legacy.p12", "0123456789", 3)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "42")
+
+    def test_gpu_pbmac1_inconcluyente(self):
+        if not self.pbmac1:
+            self.skipTest("openssl sin -pbmac1_pbkdf2")
+        r = self._lanza(self.d / "t_pbmac.p12", "0123456789", 2)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("PBMAC1", r.stderr)
+
+    def test_gpu_no_hallada_devuelve_1(self):
+        r = self._lanza(self.d / "t42.p12", "0123456789", 1)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("probadas", r.stderr)
+
+    def test_menu_gpu_halla(self):
+        with tempfile.TemporaryDirectory() as estado:
+            self.proceso = menu(
+                f"1\n8\n1\n{self.d / 't42.p12'}\n4\n1\n3\n",
+                env={"XDG_STATE_HOME": estado, "AUDITOR_GPU_CRACK": self.bin})
+        salida = self.proceso.stdout + self.proceso.stderr
+        self.assertEqual(self.proceso.returncode, 0, self.proceso.stderr)
+        self.assertIn("Contraseña hallada al candidato 53: 42", salida)
 
 
 if __name__ == "__main__":

@@ -3,6 +3,24 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.20.0] - 2026-12-02
+### Añadido
+- **Fuerza bruta PKCS#12 por GPU (opción 4 del submenú certificados)** con un
+  kernel HIP propio (`gpu/pkcs12_bf.hip`): hashcat y john no tienen modo
+  PKCS#12, así que se implementa desde cero la verificación MAC-only (KDF
+  RFC 7292 B.2 + HMAC, SHA-1 y SHA-256) en device code. Enumera candidatos en
+  el mismo orden que la ruta CPU (el número de candidato reportado coincide),
+  cubre legacy RC2/RC4 sin provider legacy y deriva PBMAC1 y digests exóticos
+  a CPU con código 2 (nunca falso negativo). El binario se compila solo la
+  primera vez en `~/.cache/kit-auditoria-claves/pkcs12_bf` (o `AUDITOR_GPU_CRACK`
+  para forzar ruta). Medido ~760 000 c/s en Radeon 8060S (gfx1151) frente a
+  ~146 000 de la ruta CPU: el truco es no tocar memoria local por hilo — el
+  estado del hash tras `D||S'` se precalcula en el host y todo lo demás son
+  palabras de 32 bits en registros (scratch 368→80 B/lane, SGPR spill 1010→0).
+### Cambiado
+- Los prompts de juego de caracteres y longitud de fuerza bruta se comparten
+  entre las rutas CPU y GPU (`preguntar_juego_bruta`).
+
 ## [1.19.0] - 2026-12-02
 ### Añadido
 - **`AUDITOR_CERT_MAX=0` significa ahora sin límite** (antes cortaba en el

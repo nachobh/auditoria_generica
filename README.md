@@ -955,11 +955,12 @@ MD5/SHA1 crudo.
 ### Certificados y claves cifradas (v1.14.0)
 
 La opción **8) Certificados y claves cifradas** de *Auditoría de ficheros* abre
-un submenú de formatos; cada uno lleva tres métodos: **1) contraseña manual**
+un submenú de formatos; cada uno lleva cuatro métodos: **1) contraseña manual**
 (sólo en terminal interactivo), **2) diccionario/wordlist** (ruta propia o
-`listar` para elegir de `wordlists/`) y **3) fuerza bruta acotada** (8 juegos
+`listar` para elegir de `wordlists/`), **3) fuerza bruta acotada** (8 juegos
 de caracteres —dígitos, minúsculas, mayúsculas y sus mezclas alfanuméricas y
-con símbolos— × longitud 1-24):
+con símbolos— × longitud 1-24) y **4) fuerza bruta por GPU** (v1.20.0, sólo
+PKCS#12; ver más abajo):
 
 | Tipo | Qué se comprueba | Herramienta |
 |---|---|---|
@@ -993,11 +994,22 @@ ficheros PBMAC1 (RFC 8696), que `PKCS12_verify_mac` de libcrypto antiguas no
 conoce; (3) openssl CLI como último recurso. Medido en un Ryzen AI Max+ 395:
 ~146 000 candidatos/s en régimen estable (crackpkcs12 0.2.11, compilado aquí,
 hace ~110 000; openssl en serie ~400). La sonda inicial descarta ficheros sin
-MAC o de formato malo antes de la tanda. GPU no hay para estos formatos:
-hashcat 7 no tiene modo PKCS#12, JKS, OpenSSH ni PKCS#7 (el KDF de MAC de
-PKCS#12 es el PRF propio de la RFC 7292, no PBKDF2 genérico), y la
-compilación local de john es OMP sin OpenCL; en OpenSSH el límite es el propio
+MAC o de formato malo antes de la tanda. En OpenSSH el límite es el propio
 bcrypt del formato (~130 ms de CPU por candidato), no el motor.
+
+**GPU (v1.20.0, opción 4, sólo PKCS#12):** hashcat 7 no tiene modo PKCS#12
+(el KDF de MAC es el PRF propio de la RFC 7292, no PBKDF2 genérico) y john
+tampoco, así que el kit trae su propio kernel HIP en `gpu/pkcs12_bf.hip`:
+verifica **sólo el MAC** (igual que el atajo CPU), con SHA-1 y SHA-256, y
+enumera candidatos en el mismo orden que la ruta CPU — el número de candidato
+reportado es comparable. Todo el camino caliente va en palabras de 32 bits
+sobre registros (el estado del hash tras `D||S'`, constante por fichero, se
+precalcula en el host): ~760 000 candidatos/s medidos en una Radeon 8060S
+(gfx1151), ~5× la ruta CPU. Sin ROCm o sin hipcc, la opción avisa y remite a
+la fuerza bruta de CPU; PBMAC1 y los digests exóticos también se derivan a
+CPU (código 2, nunca un falso negativo). El binario se compila solo la primera
+vez (`~/.cache/kit-auditoria-claves/pkcs12_bf`); `AUDITOR_GPU_CRACK` fuerza
+una ruta alternativa.
 
 ### Navaja suiza PHP/OWASP (v1.9.0)
 
