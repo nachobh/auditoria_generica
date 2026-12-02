@@ -953,6 +953,28 @@ MD5/SHA1 crudo.
 
 ### Navaja suiza PHP/OWASP (v1.9.0)
 
+- **`--modo java-audit` / `--modo jvm`**: auditoría local no destructiva de
+  Java4Shell ([CVE-2026-114938](https://www.cert.europa.eu/publications/security-advisories/2026-021/)).
+  Revisa las versiones de JVM localizadas, el procesador x86-64 y sus flags
+  AVX-512, el valor efectivo de `UseBASE64Intrinsics`, y procesos Java activos
+  junto con mitigaciones visibles en argumentos/entorno. Con `--ruta DIR`
+  inspecciona manifiestos/configuración y señala llamadas Base64 como
+  superficies que requieren revisión de flujo de datos:
+
+  ```bash
+  ./auditor_generico.sh --modo java-audit
+  ./auditor_generico.sh --modo java-audit --ruta /ruta/al/proyecto
+  ```
+
+  El resultado de versión/CPU/intrínseca indica condiciones de exposición,
+  no prueba que una aplicación acepte datos Base64 controlados remotamente.
+  No se envía exploit: un payload real puede provocar corrupción de memoria,
+  caída del proceso o ejecución de código. Si se actualiza Java, reinicia las
+  JVM activas y vuelve a ejecutar el inventario. Los paquetes de distribución
+  pueden llevar backports sin cambiar el texto de `java -version`; se compara
+  el paquete Debian cuando se reconoce, pero hay que contrastar los demás
+  vendors con su aviso de seguridad.
+
 - **`--modo cve` (PHP → 3)**: ejecuta el script de investigación
   Masriyan/php2shell (vendorizado, MIT) contra el objetivo: verifica la
   primitiva `session.upload_progress` de CVE-2026-109618/109619 (sonda

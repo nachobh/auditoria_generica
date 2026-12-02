@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.12.1"
+VERSION="1.13.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -129,6 +129,7 @@ alias_modo(){
     cve|php2shell) printf 'php-cve';;
     node|node2shell|brotli) printf 'node2shell';;
     litellm) printf 'litellm-check';;
+    jvm|java) printf 'java-audit';;
     sshole|asshole) printf 'sshole';;
     estatico) printf 'php-static';;
     owasp) printf 'web-owasp';;
@@ -142,7 +143,7 @@ alias_modo(){
 
 es_modo_extra(){
   case "$(alias_modo "$1")" in
-    web-login|web-sqli|web-basic|zip-conocido|pdf-permisos|wifi-wps-pin|wifi-pmkid|wifi-deauth|wifi-wps-scan|wifi-monitor|wifi-reset|wifi-mac|live-scan|wifi-escanear|wifi-wpsplinter|wpsplinter-probar|firmware-yara|wifi-wep|wifi-wpa3|wifi-evil-twin|wifi-evil-capture|wifi-enterprise|wifi-krack|wps-pins|ble-recon|sdr-check|php-audit|php-checklist|php-cve|php-static|web-owasp|node2shell|litellm-check|sshole|mitm-arp|ssh-brute|ftp-brute|cred-scan|wasm) return 0;;
+    web-login|web-sqli|web-basic|zip-conocido|pdf-permisos|wifi-wps-pin|wifi-pmkid|wifi-deauth|wifi-wps-scan|wifi-monitor|wifi-reset|wifi-mac|live-scan|wifi-escanear|wifi-wpsplinter|wpsplinter-probar|firmware-yara|wifi-wep|wifi-wpa3|wifi-evil-twin|wifi-evil-capture|wifi-enterprise|wifi-krack|wps-pins|ble-recon|sdr-check|php-audit|php-checklist|php-cve|php-static|web-owasp|node2shell|litellm-check|java-audit|sshole|mitm-arp|ssh-brute|ftp-brute|cred-scan|wasm) return 0;;
     captura-wifi|captura-wps|reaver-largo|mascara-larga|variantes|demo|test) return 0;;
     *) return 1;;
   esac
@@ -221,6 +222,9 @@ Tipos (--tipo):
                 (<22.23.4/24.22.1/26.12.1); comprobación o ataque acotado
   litellm-check LiteLLM 1.107.0: proxy comprometido (huella remota),
                 entorno Python a fichero limpio o esta máquina (--sistema)
+  java-audit   Java4Shell CVE-2026-114938: versiones JVM, CPU AVX-512,
+                intrínseca Base64, JVM activas e indicios en el proyecto;
+                auditoría local sin payload que pueda provocar DoS/RCE
   sshole        *sshole CVE-2026-123158: bypass de contraseña en sshd
                 sobre musl/Alpine (contraseña de 257-1024 bytes en
                 cuentas sin contraseña); local, remoto o explotación
@@ -255,8 +259,8 @@ Opciones:
   --modo NOMBRE                alias de --tipo con nombres cortos:
                                wps, wps-scan, pmkid, deauth, monitor, ssh, ftp,
                                cred, web-login, web-basic, web-sqli,
-                               zip-conocido, pdf-permisos, wasm (o el nombre
-                               largo completo)
+                               zip-conocido, pdf-permisos, wasm, jvm (o el
+                               nombre largo completo)
   --tiempo N                   atajo según el modo: segundos para pmkid y
                                wps-scan; segundos bkcrack para zip-conocido;
                                minutos (--max-min) en objetivos offline
@@ -1576,6 +1580,52 @@ menu_wps(){
   done
 }
 
+comprobar_clave_pkcs12(){
+  local ruta clave diagnostico estado
+  ruta=$(preguntar 'Ruta del certificado .p12 o .pfx' '') || return 0
+  [ -n "$ruta" ] || return 0
+  ruta=$(ruta_guiada "$ruta") || return 0
+  [[ "$ruta" = /* ]] || ruta="$PWD/$ruta"
+  if [ ! -f "$ruta" ] || [ ! -r "$ruta" ]; then
+    err 'El fichero no existe o no se puede leer'
+    return 0
+  fi
+  if ! command -v openssl >/dev/null 2>&1; then
+    err 'Esta opción requiere OpenSSL'
+    return 0
+  fi
+  if [ "$DRY" -eq 1 ]; then
+    info 'Simulación: se comprobaría una contraseña introducida en el terminal'
+    return 0
+  fi
+  if [ ! -t 0 ]; then
+    err 'Introduce la contraseña desde un terminal interactivo'
+    return 0
+  fi
+
+  IFS= read -r -s -p 'Contraseña del archivo (Intro para probarla): ' clave
+  estado=$?
+  printf '\n' >&2
+  [ "$estado" -eq 0 ] || return 0
+  diagnostico=$(printf '%s\n' "$clave" | openssl pkcs12 -in "$ruta" -noout -passin stdin 2>&1)
+  estado=$?
+  if [ "$estado" -ne 0 ] && [[ "$diagnostico" = *unsupported* ]]; then
+    diagnostico=$(printf '%s\n' "$clave" | openssl pkcs12 -legacy -in "$ruta" -noout -passin stdin 2>&1)
+    estado=$?
+  fi
+  unset clave
+
+  if [[ "$diagnostico" = *'MAC is absent'* ]]; then
+    aviso 'El archivo no contiene un código de integridad (MAC) para verificar la contraseña'
+  elif [ "$estado" -eq 0 ]; then
+    ok 'La contraseña coincide'
+  elif [[ "$diagnostico" = *'Mac verify error: invalid password?'* ]]; then
+    aviso 'La contraseña no coincide o el archivo está dañado'
+  else
+    err 'OpenSSL no pudo verificar el archivo. Comprueba el formato y la compatibilidad de OpenSSL'
+  fi
+}
+
 menu_ficheros(){
   local -a nombres=('Fichero cifrado (rar/zip/7z/pdf/keepass)' 'Office / Excel' 'Hash suelto'
            'Formato propio con verificador externo' 'ZIP ZipCrypto: texto conocido'
@@ -1586,10 +1636,12 @@ menu_ficheros(){
     printf '\n=== Auditoría de ficheros ===\n'
     local i
     for ((i=0; i<${#nombres[@]}; i++)); do printf '  %d) %s\n' "$((i+1))" "${nombres[$i]}"; done
-    printf '  0) Volver\n'
+    printf '  %d) Certificado .p12 / .pfx: comprobar una contraseña\n  0) Volver\n' "$((${#nombres[@]}+1))"
     opcion=$(preguntar 'Auditoría' 0)
     [ "$opcion" = 0 ] && return 0
-    if [[ "$opcion" =~ ^[1-9][0-9]*$ ]] && [ "$opcion" -le "${#ids[@]}" ]; then
+    if [ "$opcion" = "$((${#nombres[@]}+1))" ]; then
+      ( set +x +a; comprobar_clave_pkcs12 )
+    elif [[ "$opcion" =~ ^[1-9][0-9]*$ ]] && [ "$opcion" -le "${#ids[@]}" ]; then
       ejecutar_ronda "${ids[$((opcion-1))]}"
     else
       err "opción desconocida: $opcion"
@@ -1637,8 +1689,9 @@ menu_otros(){
   local -a nombres=('SSH: prueba de contraseña' 'FTP: prueba de contraseña'
            'Buscar credenciales expuestas' 'Inventario WASM'
            'MITM ARP' '*sshole: bypass sshd en Alpine/musl (CVE-2026-123158)'
-           'Utilidades: demo / variantes / tests')
-  local -a ids=(15 24 16 12 18 50 23)
+           'Utilidades: demo / variantes / tests'
+           'Java4Shell: auditoría local de JVM (CVE-2026-114938)')
+  local -a ids=(15 24 16 12 18 50 23 51)
   local opcion i
   while true; do
     printf '\n=== Otros ===\n'
@@ -1675,7 +1728,7 @@ guia(){
   # Requiere que el llamador ya haya fijado OP_GUIA (vía seleccionar_objetivo).
   local op=$OP_GUIA
   case "$op" in
-    6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50)
+    6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51)
       guia_extra "$op"
       return 0;;
   esac
@@ -1704,7 +1757,7 @@ guia(){
 }
 
 guia_extra(){
-  local opcion=$1 tipo= accion= valor=
+  local opcion=$1 tipo= accion= valor= ruta_java=
   local -a parametros=()
   case "$opcion" in
     6|7)
@@ -1913,6 +1966,10 @@ guia_extra(){
         [ "$fase" = ataque ] && parametros+=(--explotar)
       fi
       [ ${#parametros[@]} -eq 0 ] && parametros+=(--sistema);;
+    51)
+      tipo=java-audit
+      ruta_java=$(preguntar 'Ruta del proyecto Java a inspeccionar (vacía = sólo JVM del sistema)' '')
+      [ -n "$ruta_java" ] && parametros+=(--ruta "$(ruta_guiada "$ruta_java")");;
     49)
       tipo=litellm-check
       url_l=$(preguntar 'URL del proxy LiteLLM (vacío = no)' '')
@@ -2202,6 +2259,7 @@ despachar_extra(){
     php-audit|php-checklist|php-cve|php-static) modulo=extras_php.py;;
     node2shell) modulo=extras_node.py;;
     litellm-check) modulo=extras_litellm.py;;
+    java-audit) modulo=extras_java.py;;
     sshole) modulo=extras_sshole.py;;
     web-owasp) modulo=extras_web.py;;
     wpsplinter-probar) exec python3 "$SCRIPT_DIR/wpsplinter_probe.py" "${restantes[@]}";;
