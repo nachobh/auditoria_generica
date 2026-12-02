@@ -3,6 +3,23 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.17.0] - 2026-12-02
+### Añadido
+- **Verificación nativa in-process de PKCS#12** en `cert_bucle.py` usando
+  `python-cryptography` (backend OpenSSL), inspirada en el enfoque de
+  [p12tool](https://github.com/Ridter/p12tool) pero sin sus limitaciones:
+  su motor `golang.org/x/crypto/pkcs12` sólo soporta PBE-SHA1 legacy
+  (3DES/RC2-40) y MAC SHA-1, y falla con los exports modernos de openssl 3
+  (PBES2/AES/SHA-256) o PBMAC1. Una sonda inicial con openssl clasifica el
+  fichero (sin MAC → no verificable; formato malo → error) y la ruta nativa
+  se desactiva si el DER contiene OIDs RC2/RC4 (provider legacy), que siguen
+  por openssl con `-legacy`.
+### Cambiado
+- Los candidatos viajan en **lotes de 256** por tarea del charco (antes una
+  tarea por candidato): elimina el cuello de IPC. Medido en Ryzen AI Max+
+  395: ~90 000 c/s en PKCS#12 nativo (antes ~6 300 con el motor openssl
+  paralelo y ~400 en serie). El progreso se imprime cada ≥10 000 probados.
+
 ## [1.16.0] - 2026-12-02
 ### Añadido
 - **Motor paralelo para diccionario y fuerza bruta de certificados**

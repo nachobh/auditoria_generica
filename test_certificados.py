@@ -46,6 +46,10 @@ class CertificadosTests(unittest.TestCase):
         assert sh(["openssl", "pkcs12", "-export", "-inkey", str(d / "k.pem"),
                    "-in", str(d / "c.pem"), "-out", str(d / "t_nomac.p12"),
                    "-passout", f"pass:{PASS}", "-nomac"]).returncode == 0
+        cls.con_legacy = sh(["openssl", "pkcs12", "-export", "-legacy",
+                             "-inkey", str(d / "k.pem"), "-in",
+                             str(d / "c.pem"), "-out", str(d / "t_legacy.p12"),
+                             "-passout", f"pass:{PASS}"]).returncode == 0
         assert sh(["openssl", "pkcs8", "-topk8", "-in", str(d / "k.pem"),
                    "-out", str(d / "k8enc.pem"),
                    "-passout", f"pass:{PASS}"]).returncode == 0
@@ -163,6 +167,28 @@ class CertificadosTests(unittest.TestCase):
                            timeout=60)
         self.assertEqual(p.returncode, 2, p.stderr)
         self.assertIn("código de integridad (MAC)", p.stderr)
+
+    def test_nativa_pkcs12_se_activa_con_aes(self):
+        import cert_bucle
+        cert_bucle._P12_NATIVA = None
+        self.assertEqual(cert_bucle._p12_sonda(str(self.d / "t.p12")), 0)
+        self.assertIsNotNone(cert_bucle._P12_NATIVA)
+        self.assertEqual(cert_bucle.verificar("pkcs12", str(self.d / "t.p12"),
+                                              PASS), 0)
+        self.assertEqual(cert_bucle.verificar("pkcs12", str(self.d / "t.p12"),
+                                              "nope"), 1)
+        cert_bucle._P12_NATIVA = None
+
+    def test_legacy_rc2_hallada_por_fallback_openssl(self):
+        if not self.con_legacy:
+            self.skipTest("openssl sin provider legacy")
+        driver = Path(__file__).with_name("cert_bucle.py")
+        p = subprocess.run(["python3", str(driver), "--tipo", "pkcs12",
+                            "--ruta", str(self.d / "t_legacy.p12")],
+                           input=f"mala\n{PASS}\n", capture_output=True,
+                           text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"hallada al candidato 2: {PASS}", p.stderr)
 
     def test_wordlist_listar_usa_directorio_del_kit(self):
         with tempfile.TemporaryDirectory() as wls:
