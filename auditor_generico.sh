@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.18.0"
+VERSION="1.19.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -295,7 +295,10 @@ Ejemplos:
 
 Variables de entorno (opcional):
   AUDITOR_WORDLISTS        directorio con las wordlists (por defecto ./wordlists)
-  AUDITOR_CERT_MAX         tope de intentos en certificados (por defecto 100000)
+  AUDITOR_CERT_MAX         tope de intentos en certificados (por defecto
+                           100000; 0 = sin límite). Se lee al arrancar: para
+                           cambiarlo hay que relanzar el script, no hay forma
+                           de modificar una tanda en marcha.
   AUDITOR_CERT_PAR         procesos de verificación en paralelo (por defecto nproc)
   AUDITOR_HASHCAT          ruta al binario de hashcat
   AUDITOR_JOHN             ruta al binario de john
@@ -1584,6 +1587,9 @@ menu_wps(){
 
 # --- Certificados y claves cifradas: comprobar contraseña (v1.14.0) ---
 CERT_MAX_INTENTOS=${AUDITOR_CERT_MAX:-100000}
+[[ "$CERT_MAX_INTENTOS" =~ ^[0-9]+$ ]] || {
+  aviso "AUDITOR_CERT_MAX='$AUDITOR_CERT_MAX' no es un entero; uso 100000 (0 = sin límite)"
+  CERT_MAX_INTENTOS=100000; }
 CERT_MSG=''
 
 cert_desc_tipo(){
@@ -1826,7 +1832,7 @@ PY
 )
   info "Espacio de búsqueda: $espacio_txt candidatos (longitudes 1-$longitud)"
   # bash -gt desborda int64 con espacios de 10^19+; la comparación va en Python
-  if python3 -c 'import sys; sys.exit(0 if int(sys.argv[1]) > int(sys.argv[2]) else 1)' \
+  if [ "$CERT_MAX_INTENTOS" != 0 ] && python3 -c 'import sys; sys.exit(0 if int(sys.argv[1]) > int(sys.argv[2]) else 1)' \
        "$espacio" "$CERT_MAX_INTENTOS"; then
     aviso "Se cortará en $CERT_MAX_INTENTOS intentos (ajusta con AUDITOR_CERT_MAX)"
   fi
@@ -1838,7 +1844,7 @@ for i in range(1, n + 1):
     for t in itertools.product(cs, repeat=i):
         print(''.join(t))
         total += 1
-        if total >= maxn:
+        if maxn and total >= maxn:
             sys.exit()
 PY
 }

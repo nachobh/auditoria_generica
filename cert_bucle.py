@@ -198,7 +198,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tipo", required=True)
     ap.add_argument("--ruta", required=True)
-    ap.add_argument("--max", type=int, default=100000)
+    ap.add_argument("--max", type=int, default=100000,
+                    help="tope de intentos; 0 = sin límite")
     ap.add_argument("--par", type=int, default=0)
     args = ap.parse_args()
     par = max(1, args.par or min(32, os.cpu_count() or 8))
@@ -252,7 +253,7 @@ def main():
             if not clave:
                 continue
             gen += 1
-            if gen > args.max:
+            if args.max and gen > args.max:
                 estado["tope"] = True
                 break
             lote.append(clave)

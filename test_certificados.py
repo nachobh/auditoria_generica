@@ -211,6 +211,31 @@ class CertificadosTests(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn(f"hallada al candidato 2: {PASS}", p.stderr)
 
+    def test_sin_limite_max_cero_mas_alla_del_tope_por_defecto(self):
+        driver = Path(__file__).with_name("cert_bucle.py")
+        wl = "".join(f"falsa{i}\n" for i in range(150000)) + f"{PASS}\n"
+        p = subprocess.run(["python3", str(driver), "--tipo", "pkcs12",
+                            "--ruta", str(self.d / "t.p12"), "--max", "0"],
+                           input=wl, capture_output=True, text=True,
+                           timeout=300)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("hallada al candidato 150001", p.stderr)
+
+    def test_fuerza_bruta_sin_limite_cero(self):
+        # AUDITOR_CERT_MAX=0: el generador no debe cortarse en el primer
+        # candidato (regresión del `total >= maxn` con maxn=0)
+        self.navega(f"1\n{self.d / 't42.p12'}\n3\n1\n3\n",
+                    env={"AUDITOR_CERT_MAX": "0"})
+        self.assertIn("Contraseña hallada al candidato 53: 42",
+                      self.proceso.stdout + self.proceso.stderr)
+
+    def test_cert_max_no_numerico_cae_a_defecto_sin_romperse(self):
+        self.navega(f"1\n{self.d / 't.p12'}\n2\n{self.d / 'wl.txt'}\n",
+                    env={"AUDITOR_CERT_MAX": "infinito"})
+        salida = self.proceso.stdout + self.proceso.stderr
+        self.assertIn("no es un entero", salida)
+        self.assertIn(f"Contraseña hallada al candidato 3: {PASS}", salida)
+
     def test_wordlist_listar_usa_directorio_del_kit(self):
         with tempfile.TemporaryDirectory() as wls:
             (Path(wls) / "pequena.txt").write_text("falsa\n")
