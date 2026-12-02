@@ -516,7 +516,18 @@ int main(int argc, char** argv) {
     for (int l = 1; l <= longitud; l++) {
         if (acc > (~0ull / (unsigned long long)csLen)) {
             if (!maxn) {
-                fprintf(stderr, "[-] espacio de busqueda desborda 64 bits; reduce longitud\n");
+                /* mayor longitud cuya suma csLen^1..csLen^L cabe en 64 bits */
+                int lmax = 0;
+                unsigned long long t = 0, a = 1;
+                for (int k = 1; k <= MAXPW; k++) {
+                    if (a > ~0ull / (unsigned long long)csLen) break;
+                    a *= (unsigned long long)csLen;
+                    if (t > ~0ull - a) break;
+                    t += a; lmax = k;
+                }
+                fprintf(stderr, "[-] espacio de busqueda desborda 64 bits "
+                                "(la GPU indexa candidatos en 64 bits); reduce "
+                                "la longitud (maximo %d para este juego)\n", lmax);
                 return 2;
             }
             acc = ~0ull;
