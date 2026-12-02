@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.19.0"
+VERSION="1.20.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -1802,23 +1802,30 @@ probar_clave_diccionario(){
   bucle_cert "$tipo" "$ruta" < "$wl"
 }
 
-probar_clave_bruta(){
-  local tipo=$1 ruta=$2 conjunto longitud cs espacio
+preguntar_juego_bruta(){
+  # define CS_BF y LONG_BF (compartido por fuerza bruta CPU y GPU)
+  local conjunto
   printf 'Juegos de caracteres (fuerza bruta acotada):\n  1) dígitos (0-9)\n  2) minúsculas (a-z)\n  3) minúsculas + dígitos\n  4) mayúsculas (A-Z)\n  5) mayúsculas + dígitos\n  6) mayúsculas + minúsculas\n  7) mayúsculas + minúsculas + dígitos\n  8) mayúsculas + minúsculas + dígitos + símbolos\n'
-  conjunto=$(preguntar 'Juego' 2) || return 0
+  conjunto=$(preguntar 'Juego' 2) || return 1
   case $conjunto in
-    1) cs='0123456789';;
-    2) cs='abcdefghijklmnopqrstuvwxyz';;
-    3) cs='abcdefghijklmnopqrstuvwxyz0123456789';;
-    4) cs='ABCDEFGHIJKLMNOPQRSTUVWXYZ';;
-    5) cs='ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';;
-    6) cs='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';;
-    7) cs='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';;
-    8) cs='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 !"#$%&()*+,-./:;<=>?@[]^_{|}~';;
-    *) err 'juego desconocido'; return 0;;
+    1) CS_BF='0123456789';;
+    2) CS_BF='abcdefghijklmnopqrstuvwxyz';;
+    3) CS_BF='abcdefghijklmnopqrstuvwxyz0123456789';;
+    4) CS_BF='ABCDEFGHIJKLMNOPQRSTUVWXYZ';;
+    5) CS_BF='ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';;
+    6) CS_BF='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';;
+    7) CS_BF='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';;
+    8) CS_BF='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 !"#$%&()*+,-./:;<=>?@[]^_{|}~';;
+    *) err 'juego desconocido'; return 1;;
   esac
-  longitud=$(preguntar 'Longitud máxima (1-24)' 4) || return 0
-  if ! [[ "$longitud" =~ ^([1-9]|1[0-9]|2[0-4])$ ]]; then err 'longitud entre 1 y 24'; return 0; fi
+  LONG_BF=$(preguntar 'Longitud máxima (1-24)' 4) || return 1
+  if ! [[ "$LONG_BF" =~ ^([1-9]|1[0-9]|2[0-4])$ ]]; then err 'longitud entre 1 y 24'; return 1; fi
+}
+
+probar_clave_bruta(){
+  local tipo=$1 ruta=$2 cs longitud espacio espacio_txt
+  preguntar_juego_bruta || return 0
+  cs=$CS_BF; longitud=$LONG_BF
   espacio=$(python3 - "$cs" "$longitud" <<'PY'
 import sys
 print(sum(len(sys.argv[1]) ** i for i in range(1, int(sys.argv[2]) + 1)))
@@ -1849,17 +1856,58 @@ for i in range(1, n + 1):
 PY
 }
 
+probar_clave_gpu(){
+  # Fuerza bruta PKCS#12 en GPU (kernel HIP: MAC-only, mismo orden de
+  # candidatos que la ruta CPU). Binario: AUDITOR_GPU_CRACK, en el repo o
+  # compilado bajo demanda en ~/.cache/kit-auditoria-claves.
+  local tipo=$1 ruta=$2 bin cs longitud
+  if [ "$tipo" != "pkcs12" ]; then
+    err 'la ruta GPU sólo cubre PKCS#12 (.p12/.pfx); para los demás tipos usa la fuerza bruta de CPU'
+    return 0
+  fi
+  bin="${AUDITOR_GPU_CRACK:-}"
+  if [ -z "$bin" ]; then
+    local c
+    for c in "$SCRIPT_DIR/gpu/pkcs12_bf" "$HOME/.cache/kit-auditoria-claves/pkcs12_bf"; do
+      [ -x "$c" ] && { bin=$c; break; }
+    done
+  fi
+  if [ -z "$bin" ] && [ -f "$SCRIPT_DIR/gpu/pkcs12_bf.hip" ] \
+       && command -v hipcc >/dev/null 2>&1; then
+    local gfx out="$HOME/.cache/kit-auditoria-claves/pkcs12_bf"
+    gfx=$(rocminfo 2>/dev/null | grep -oE 'gfx[0-9a-z]+' | head -1)
+    mkdir -p "$HOME/.cache/kit-auditoria-claves"
+    info "compilando el motor GPU (una sola vez)…"
+    if hipcc -O2 ${gfx:+--offload-arch=$gfx} -Wl,-rpath,/opt/rocm/lib \
+         -o "$out" "$SCRIPT_DIR/gpu/pkcs12_bf.hip" 2>"$out.compile.log"; then
+      bin=$out
+    else
+      aviso 'la compilación del motor GPU falló; usa la fuerza bruta de CPU (opción 3)'
+      tail -2 "$out.compile.log" >&2
+      return 0
+    fi
+  fi
+  if [ -z "$bin" ]; then
+    aviso 'motor GPU no disponible (hipcc/ROCm ausentes); usa la fuerza bruta de CPU (opción 3)'
+    return 0
+  fi
+  preguntar_juego_bruta || return 0
+  cs=$CS_BF; longitud=$LONG_BF
+  "$bin" --ruta "$ruta" --cs "$cs" --longitud "$longitud" --max "$CERT_MAX_INTENTOS"
+}
+
 menu_metodo_cert(){
   local tipo=$1 ruta=$2 opcion
   while true; do
     printf '\n=== Método · %s (%s) ===\n' "$(basename -- "$ruta")" "$(cert_desc_tipo "$tipo")"
-    printf '  1) Introducir la contraseña manualmente\n  2) Diccionario / wordlist\n  3) Fuerza bruta (acotada)\n  0) Volver\n'
+    printf '  1) Introducir la contraseña manualmente\n  2) Diccionario / wordlist\n  3) Fuerza bruta (acotada)\n  4) Fuerza bruta por GPU (PKCS#12)\n  0) Volver\n'
     opcion=$(preguntar 'Método' 0)
     case $opcion in
       0) return 0;;
       1) probar_clave_manual "$tipo" "$ruta";;
       2) probar_clave_diccionario "$tipo" "$ruta";;
       3) probar_clave_bruta "$tipo" "$ruta";;
+      4) probar_clave_gpu "$tipo" "$ruta";;
       *) err "opción desconocida: $opcion";;
     esac
   done
