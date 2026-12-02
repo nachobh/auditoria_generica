@@ -3,6 +3,18 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.23.1] - 2026-12-02
+### Arreglado
+- **Wordlists con bytes que no son UTF-8 válido** (p. ej. «ñ» en Latin-1 de
+  listas antiguas) reventaban el driver con `UnicodeEncodeError: surrogates
+  not allowed` y se llevaba por delante toda la charca de procesos. El
+  candidato llegaba como sustituto (`\udcf1`) y se re-codificaba en UTF-8
+  estricto. Ahora stdin/stdout del driver usan `surrogateescape` (lea lo que
+  lea el locale) y las tres rutas de verificación (ctypes, cryptography y
+  subprocesos openssl/keytool) devuelven los bytes originales a libcrypto:
+  una contraseña con Latin-1 se prueba con sus bytes Latin-1, que es como la
+  exportó el certificado.
+
 ## [1.23.0] - 2026-12-02
 ### Añadido
 - **Soporte BER de longitud indefinida en el motor GPU** (`--comprobar`

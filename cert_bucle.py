@@ -105,7 +105,9 @@ def _p12_sonda(ruta):
 
 
 def _run(cmd, clave=None):
-    stdin = (clave + "\n").encode() if clave is not None else None
+    # surrogateescape: wordlists con bytes que no son UTF-8 válido (Latin-1
+    # en wordlists antiguas) llegan como sustitutos; se devuelven crudos
+    stdin = (clave + "\n").encode("utf-8", "surrogateescape") if clave is not None else None
     # keytool traduce su salida según el locale: fijar C como hace el auditor
     env = dict(os.environ, LC_ALL="C", LANG="C")
     p = subprocess.run(cmd, input=stdin, stdout=subprocess.PIPE,
@@ -118,7 +120,7 @@ def verificar(tipo, ruta, clave):
     """0 coincide / 1 no coincide / 2 error de formato / NOMAC sin MAC."""
     if tipo == "pkcs12" and _CT_P12 is not None:
         lib, p12 = _CT_P12
-        r = lib.PKCS12_verify_mac(p12, clave.encode("utf-8"), -1)
+        r = lib.PKCS12_verify_mac(p12, clave.encode("utf-8", "surrogateescape"), -1)
         if r == 1:
             return 0
         lib.ERR_clear_error()  # la cola de errores crece en cada fallo
@@ -126,7 +128,7 @@ def verificar(tipo, ruta, clave):
     if tipo == "pkcs12" and _P12_NATIVA is not None:
         pkcs12, data = _P12_NATIVA
         try:
-            pkcs12.load_key_and_certificates(data, clave.encode("utf-8"))
+            pkcs12.load_key_and_certificates(data, clave.encode("utf-8", "surrogateescape"))
             return 0
         except ValueError:
             return 1  # sonda inicial validó estructura y MAC: vale por fallo
@@ -205,6 +207,13 @@ def main():
     ap.add_argument("--par", type=int, default=0)
     args = ap.parse_args()
     par = max(1, args.par or min(32, os.cpu_count() or 8))
+    # wordlists con bytes que no son UTF-8 válido: leerlos como sustitutos y
+    # escribir la hallada con los bytes originales, pase lo que diga el locale
+    try:
+        sys.stdin.reconfigure(errors="surrogateescape")
+        sys.stdout.reconfigure(errors="surrogateescape")
+    except (AttributeError, ValueError, OSError):
+        pass
 
     estado = {"probados": 0, "hallada": None, "idx": 0, "error": None,
               "tope": False}

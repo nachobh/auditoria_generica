@@ -231,6 +231,22 @@ class CertificadosTests(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("hallada al candidato 1501", p.stderr)
 
+    def test_driver_bytes_no_utf8_de_la_wordlist(self):
+        # wordlist con «ñ» en Latin-1 (0xf1, no es UTF-8 válido): el
+        # candidato debe verificarse con los bytes originales
+        # (surrogateescape) y no reventar la charca de procesos
+        driver = Path(__file__).with_name("cert_bucle.py")
+        assert sh(["openssl", "pkcs12", "-export", "-inkey", str(self.d / "k.pem"),
+                   "-in", str(self.d / "c.pem"), "-out", str(self.d / "t_n.p12"),
+                   "-passout", b"pass:se\xf1or"]).returncode == 0
+        p = subprocess.run(["python3", str(driver), "--tipo", "pkcs12",
+                            "--ruta", str(self.d / "t_n.p12"), "--par", "4"],
+                           input=b"falsa\nse\xf1or\n", capture_output=True,
+                           timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
+        self.assertEqual(p.stdout, b"se\xf1or\n")  # los bytes originales
+        self.assertIn(b"hallada al candidato 2", p.stderr)
+
     def test_driver_fichero_sin_mac_no_verificable(self):
         driver = Path(__file__).with_name("cert_bucle.py")
         p = subprocess.run(["python3", str(driver), "--tipo", "pkcs12",
