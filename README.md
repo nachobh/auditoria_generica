@@ -278,7 +278,8 @@ puede comprobar un documento Office normal sin comprobar ninguna clave.
 Otras opciones: `--dry-run` (plan orientativo sin ejecutar motores ni crear
 archivos), `--ampliar`, `--yes` (sin preguntar), `--guardar-secretos` (conserva salida sensible),
 `--max-min N` (omite trabajos estimados sobre N minutos), `--sin-calibrar`
-(estimaciones sin medir), `--wl lista1,lista2` (sustituye niveles 1-2),
+(estimaciones sin medir), `--wl lista1,lista2` (sustituye niveles 1-2;
+`@todos` = todas las de `wordlists/`),
 `--formato NOMBRE` (formato john si hay duda), `--rainbow-dir DIR`.
 
 Elección de motor y límite de recursos: `--motor auto|hashcat|john` fuerza el
@@ -957,7 +958,9 @@ MD5/SHA1 crudo.
 La opción **8) Certificados y claves cifradas** de *Auditoría de ficheros* abre
 un submenú de formatos; cada uno lleva cinco métodos: **1) contraseña manual**
 (sólo en terminal interactivo), **2) diccionario/wordlist** (ruta propia o
-`listar` para elegir de `wordlists/`), **3) fuerza bruta acotada** (8 juegos
+`listar` para elegir de `wordlists/` —la última opción del listado, o
+responder `todos`, concatena **todas** las listas del kit; en el motor
+offline equivale a `--wl @todos`—, **3) fuerza bruta acotada** (8 juegos
 de caracteres —dígitos, minúsculas, mayúsculas y sus mezclas alfanuméricas y
 con símbolos— × longitud 1-24), **4) fuerza bruta por GPU** y **5) fuerza
 bruta CPU+GPU** (v1.20.0/v1.21.0, sólo PKCS#12; ver más abajo):
@@ -1016,11 +1019,12 @@ candidatos por rangos de índice — GPU `[1..84 %]`, CPU `[84 %..100 %]` (el
 ratio sale de los rendimientos por separado; el orden de candidatos es el
 mismo en ambos motores, así que los índices globales son comparables y no se
 prueba nada dos veces). El primero que halla mata al otro. **Ojo con las
-APU**: en esta máquina (Ryzen AI Max+ 395, memoria y presupuesto térmico
-compartidos) la concurrencia *resta* — medido sobre 100 M de candidatos: GPU
-sola 138 s, CPU sola ~690 s, híbrida 181 s (ambas partes se degradan al
-competir). En un equipo con GPU discreta la opción 5 sí suma; aquí, para
-PKCS#12, la opción 4 sigue siendo la más rápida.
+APU**: en esta máquina (Ryzen AI Max+ 395, memoria LPDDR5x y presupuesto
+eléctrico compartidos) la concurrencia *resta* — medido sobre 100 M de
+candidatos: GPU sola 138 s (724k c/s), CPU sola 814 s (123k c/s), híbrida
+236 s (423k c/s); con la CPU al 100 % los relojes de la GPU caen de
+~2200 a ~1200 MHz. En un equipo con GPU discreta la opción 5 sí suma; aquí,
+para PKCS#12, la opción 4 sigue siendo la más rápida.
 
 ### Navaja suiza PHP/OWASP (v1.9.0)
 

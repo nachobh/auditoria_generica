@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.21.0"
+VERSION="1.22.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -277,6 +277,7 @@ Opciones:
   --sin-calibrar               no mide la velocidad (estimaciones aproximadas)
   --max-min N                  omite trabajos estimados en más de N minutos
   --wl A,B,...                 listas propias que sustituyen a los niveles 1 y 2
+                               («@todos» = todas las de wordlists/)
   --externo-cmd 'CMD %F %P'    verificador externo para formato externo
                                (%P=candidato, %F=fichero; argumentos independientes)
   --rainbow-dir DIR            directorio con tablas .rt para rcrack
@@ -1741,11 +1742,15 @@ bucle_cert(){
 }
 
 preguntar_wordlist(){
-  # Ruta de wordlist; responder «listar» muestra las del kit (WL_DIR) y elige por número
+  # Ruta de wordlist; responder «listar» muestra las del kit (WL_DIR) y elige
+  # por número; la última opción (o responder «todos») usa TODAS las del kit
+  # y devuelve el centinela @todos, que cada consumidor sabe expandir.
   local r f i=1 sel rc=0
   local -a wls=()
   r=$(preguntar 'Ruta de la wordlist (o «listar» para ver las del kit)' '') || return 141
   case "$r" in
+    @todos|todos|TODOS|Todos)
+      printf '@todos';;
     listar|Lista|lista|LISTAR)
       while IFS= read -r f; do wls+=("$f"); done < <(
         find "$WL_DIR" -maxdepth 1 -type f -name '*.txt' -printf '%f\n' 2>/dev/null | sort)
@@ -1755,11 +1760,13 @@ preguntar_wordlist(){
         printf '  %d) %s (%s líneas)\n' "$i" "$f" "$(wc -l < "$WL_DIR/$f" 2>/dev/null || echo '?')" >&2
         i=$((i+1))
       done
+      printf '  %d) Usar todos los diccionarios\n' "$i" >&2
       sel=$(preguntar 'Número de wordlist' 1) || return 141
       if ! [[ "$sel" =~ ^[0-9]+$ ]] || [ "$sel" -lt 1 ] || [ "$sel" -gt "$i" ]; then
         err 'número fuera de rango'; return 2
       fi
-      printf '%s' "$WL_DIR/${wls[$((sel-1))]}";;
+      if [ "$sel" = "$i" ]; then printf '@todos'
+      else printf '%s' "$WL_DIR/${wls[$((sel-1))]}"; fi;;
     *)
       r=$(ruta_guiada "$r") || return 2
       printf '%s' "$r";;
@@ -1790,9 +1797,20 @@ probar_clave_manual(){
 }
 
 probar_clave_diccionario(){
-  local tipo=$1 ruta=$2 wl rc=0
+  local tipo=$1 ruta=$2 wl rc=0 f
   wl=$(preguntar_wordlist) || rc=$?
   [ "$rc" -eq 0 ] || return 0
+  if [ "$wl" = "@todos" ]; then
+    local -a todas=()
+    while IFS= read -r f; do todas+=("$WL_DIR/$f"); done < <(
+      find "$WL_DIR" -maxdepth 1 -type f -name '*.txt' -printf '%f\n' 2>/dev/null | sort)
+    if [ "${#todas[@]}" -eq 0 ]; then err "no hay wordlists en $WL_DIR"; return 0; fi
+    info "Diccionario contra $(basename -- "$ruta"): ${#todas[@]} listas concatenadas de $WL_DIR · límite $CERT_MAX_INTENTOS intentos"
+    # sustitución de procesos: si bucle_cert halla pronto, el cat muere por
+    # SIGPIPE sin contaminar el código de salida (pipefail)
+    bucle_cert "$tipo" "$ruta" < <(cat -- "${todas[@]}")
+    return $?
+  fi
   [[ "$wl" = /* ]] || wl="$PWD/$wl"
   if [ ! -f "$wl" ] || [ ! -r "$wl" ]; then
     err 'La wordlist no existe o no se puede leer'
@@ -2559,7 +2577,19 @@ PY
   WL_CUSTOM=()
   if [ -n "$WL_ARG" ]; then
     IFS=',' read -r -a WL_CUSTOM <<<"$WL_ARG"
+    local -a wexp=()
     local wl
+    for wl in "${WL_CUSTOM[@]}"; do
+      if [ "$wl" = "@todos" ]; then
+        # todas las wordlists del kit, en orden alfabético
+        local f
+        while IFS= read -r f; do wexp+=("$WL_DIR/$f"); done < <(
+          find "$WL_DIR" -maxdepth 1 -type f -name '*.txt' -printf '%f\n' 2>/dev/null | sort)
+      else
+        wexp+=("$wl")
+      fi
+    done
+    WL_CUSTOM=("${wexp[@]}")
     for wl in "${WL_CUSTOM[@]}"; do
       [ -f "$wl" ] || { err "lista no encontrada: $wl"; exit 2; }
       [[ "$wl" != *'|'* && "$wl" != *$'\n'* ]] || { err "ruta de lista no admitida: $wl"; exit 2; }

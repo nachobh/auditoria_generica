@@ -3,6 +3,24 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.22.0] - 2026-12-02
+### Añadido
+- **«Usar todos los diccionarios» al elegir wordlist**: tras `listar`, el
+  listado de `wordlists/` termina con una opción extra que concatena TODAS
+  las listas del kit (centinela `@todos`; también se puede responder
+  directamente `todos` sin pasar por el listado). El método diccionario de
+  certificados la consume vía sustitución de procesos (si se halla pronto, el
+  `cat` muere por SIGPIPE sin contaminar el código de salida con pipefail), y
+  el motor offline la acepta en CLI: `--wl @todos` (solo o mezclado con rutas
+  propias) expande a un trabajo por lista, igual que `--wl A,B`.
+### Corregido
+- La última opción del `listar` de wordlists (N+1) pasaba por válida y
+  devolvía el directorio en vez de errorar; ahora es «Usar todos».
+### Cambiado
+- La nota honesta de v1.21.0 se refresca con las cifras medidas en
+  concurrente (CPU sola 814 s, híbrida 236 s sobre 100 M; los relojes de la
+  GPU caen de ~2200 a ~1200 MHz con la CPU al 100 %).
+
 ## [1.21.0] - 2026-12-02
 ### Añadido
 - **Fuerza bruta CPU+GPU particionada (opción 5 del submenú certificados,
@@ -18,12 +36,13 @@ versionado según [SemVer](https://semver.org/lang/es/).
 - `probar_clave_gpu` pasa a compartir la resolución del binario con la nueva
   ruta híbrida (`bin_gpu`).
 ### Nota honesta
-- En esta máquina (APU Ryzen AI Max+ 395, GPU y CPU comparten memoria y
-  presupuesto térmico) la ejecución concurrente NO suma: medido 100M
-  candidatos, GPU sola 138 s (724k c/s), CPU sola ~690 s (145k c/s),
-  híbrida 181 s (553k c/s) — ambas partes se degradan (GPU 724→464k,
-  CPU 145→88k). La opción 5 rinde en máquinas con GPU discreta; en esta APU
-  la opción 4 sigue siendo la más rápida.
+- En esta máquina (APU Ryzen AI Max+ 395, GPU y CPU comparten memoria LPDDR5x
+  y presupuesto eléctrico/térmico) la ejecución concurrente NO suma: medido
+  sobre 100 M de candidatos sin contraseña, GPU sola 138 s (724k c/s a
+  2174-2396 MHz), CPU sola 814 s (123k c/s), híbrida 236 s (423k c/s) — con
+  la CPU al 100 % los relojes de la GPU caen a ~1180-1274 MHz. La opción 5
+  rinde en máquinas con GPU discreta; en esta APU la opción 4 sigue siendo la
+  más rápida.
 
 ## [1.20.0] - 2026-12-02
 ### Añadido

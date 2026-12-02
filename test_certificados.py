@@ -313,6 +313,28 @@ class CertificadosTests(unittest.TestCase):
             self.assertIn("pequena.txt (1 líneas)", salida)
             self.assertIn("Ninguna de las 1 contraseñas probadas coincide", salida)
 
+    def test_wordlist_listar_ofrece_todos_y_concatena(self):
+        # la última opción del listado = «Usar todos los diccionarios»:
+        # PASS está en la 2ª lista → candidato 2+2 = 4 del stream concatenado
+        with tempfile.TemporaryDirectory() as wls:
+            (Path(wls) / "a_primera.txt").write_text("falsa1\nfalsa2\n")
+            (Path(wls) / "b_segunda.txt").write_text(f"falsa3\n{PASS}\n")
+            self.navega(f"1\n{self.d / 't.p12'}\n2\nlistar\n3\n",
+                        env={"AUDITOR_WORDLISTS": wls})
+            salida = self.proceso.stdout + self.proceso.stderr
+            self.assertIn("3) Usar todos los diccionarios", salida)
+            self.assertIn("2 listas concatenadas", salida)
+            self.assertIn(f"Contraseña hallada al candidato 4: {PASS}", salida)
+
+    def test_wordlist_todos_sin_pasar_por_listar(self):
+        with tempfile.TemporaryDirectory() as wls:
+            (Path(wls) / "a_primera.txt").write_text("falsa1\nfalsa2\n")
+            (Path(wls) / "b_segunda.txt").write_text(f"falsa3\n{PASS}\n")
+            self.navega(f"1\n{self.d / 't.p12'}\n2\ntodos\n",
+                        env={"AUDITOR_WORDLISTS": wls})
+            salida = self.proceso.stdout + self.proceso.stderr
+            self.assertIn(f"Contraseña hallada al candidato 4: {PASS}", salida)
+
     def test_fichero_inexistente_no_rompe_el_menu(self):
         self.navega("1\n/no/existe.p12\n0\n")
         self.assertIn("no existe o no se puede leer",
