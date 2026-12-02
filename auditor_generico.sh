@@ -1856,20 +1856,13 @@ for i in range(1, n + 1):
 PY
 }
 
-probar_clave_gpu(){
-  # Fuerza bruta PKCS#12 en GPU (kernel HIP: MAC-only, mismo orden de
-  # candidatos que la ruta CPU). Binario: AUDITOR_GPU_CRACK, en el repo o
-  # compilado bajo demanda en ~/.cache/kit-auditoria-claves.
-  local tipo=$1 ruta=$2 bin cs longitud
-  if [ "$tipo" != "pkcs12" ]; then
-    err 'la ruta GPU sólo cubre PKCS#12 (.p12/.pfx); para los demás tipos usa la fuerza bruta de CPU'
-    return 0
-  fi
-  bin="${AUDITOR_GPU_CRACK:-}"
+bin_gpu(){
+  # Imprime la ruta del motor GPU HIP (resuelta o compilada bajo demanda) o
+  # avisa y devuelve 1. AUDITOR_GPU_CRACK fuerza una ruta alternativa.
+  local bin="${AUDITOR_GPU_CRACK:-}" c
   if [ -z "$bin" ]; then
-    local c
     for c in "$SCRIPT_DIR/gpu/pkcs12_bf" "$HOME/.cache/kit-auditoria-claves/pkcs12_bf"; do
-      [ -x "$c" ] && { bin=$c; break; }
+      [ -x "$c" ] && { printf '%s' "$c"; return 0; }
     done
   fi
   if [ -z "$bin" ] && [ -f "$SCRIPT_DIR/gpu/pkcs12_bf.hip" ] \
@@ -1877,30 +1870,128 @@ probar_clave_gpu(){
     local gfx out="$HOME/.cache/kit-auditoria-claves/pkcs12_bf"
     gfx=$(rocminfo 2>/dev/null | grep -oE 'gfx[0-9a-z]+' | head -1)
     mkdir -p "$HOME/.cache/kit-auditoria-claves"
-    info "compilando el motor GPU (una sola vez)…"
+    info "compilando el motor GPU (una sola vez)…" 1>&2
     if hipcc -O2 ${gfx:+--offload-arch=$gfx} -Wl,-rpath,/opt/rocm/lib \
          -o "$out" "$SCRIPT_DIR/gpu/pkcs12_bf.hip" 2>"$out.compile.log"; then
       bin=$out
     else
-      aviso 'la compilación del motor GPU falló; usa la fuerza bruta de CPU (opción 3)'
+      aviso 'la compilación del motor GPU falló; usa la fuerza bruta de CPU (opción 3)' 1>&2
       tail -2 "$out.compile.log" >&2
-      return 0
+      return 1
     fi
   fi
   if [ -z "$bin" ]; then
-    aviso 'motor GPU no disponible (hipcc/ROCm ausentes); usa la fuerza bruta de CPU (opción 3)'
+    aviso 'motor GPU no disponible (hipcc/ROCm ausentes); usa la fuerza bruta de CPU (opción 3)' 1>&2
+    return 1
+  fi
+  printf '%s' "$bin"
+}
+
+probar_clave_gpu(){
+  # Fuerza bruta PKCS#12 en GPU (kernel HIP: MAC-only, mismo orden de
+  # candidatos que la ruta CPU).
+  local tipo=$1 ruta=$2 bin cs longitud
+  if [ "$tipo" != "pkcs12" ]; then
+    err 'la ruta GPU sólo cubre PKCS#12 (.p12/.pfx); para los demás tipos usa la fuerza bruta de CPU'
     return 0
   fi
+  bin=$(bin_gpu) || return 0
   preguntar_juego_bruta || return 0
   cs=$CS_BF; longitud=$LONG_BF
   "$bin" --ruta "$ruta" --cs "$cs" --longitud "$longitud" --max "$CERT_MAX_INTENTOS"
+}
+
+probar_clave_hibrida(){
+  # Fuerza bruta CPU+GPU particionando el espacio por índice global: GPU
+  # [1..x], CPU [x+1..total]. El ratio 84/16 sale de los rendimientos
+  # medidos (GPU ~760k c/s, CPU ~146k c/s), de modo que ambos rangos se
+  # agotan a la vez. El primero que halla mata al otro; el índice reportado
+  # es global y comparable con las opciones 3 y 4.
+  local tipo=$1 ruta=$2 bin cs longitud total x gpu_d cpu_d pid_g pid_c rc_g= rc_c= rc
+  if [ "$tipo" != "pkcs12" ]; then
+    err 'la ruta CPU+GPU sólo cubre PKCS#12 (.p12/.pfx); para los demás tipos usa la fuerza bruta de CPU'
+    return 0
+  fi
+  bin=$(bin_gpu) || return 0
+  preguntar_juego_bruta || return 0
+  cs=$CS_BF; longitud=$LONG_BF
+  read -r total x < <(python3 - "$cs" "$longitud" "$CERT_MAX_INTENTOS" <<'PY'
+import sys
+cs, n, maxn = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+total = sum(len(cs) ** i for i in range(1, n + 1))
+if maxn:
+    total = min(total, maxn)
+x = total * 84 // 100
+if x > 2**63 - 1:
+    x = 2**63 - 1  # el binario GPU indexa en 64 bits
+print(total, x)
+PY
+)
+  if [ "$x" -lt 1 ]; then
+    aviso 'espacio demasiado pequeño para partirlo; usa la opción 3 o 4'
+    return 0
+  fi
+  gpu_d=$(mktemp -d); cpu_d=$(mktemp -d)
+  info "partición: GPU candidatos 1..$x · CPU candidatos $((x+1))..$total"
+  "$bin" --ruta "$ruta" --cs "$cs" --longitud "$longitud" --max "$x" \
+      >"$gpu_d/out" 2>"$gpu_d/err" & pid_g=$!
+  python3 - "$cs" "$longitud" "$x" "$total" <<'PY' | \
+  python3 "$SCRIPT_DIR/cert_bucle.py" --tipo pkcs12 --ruta "$ruta" --max 0 \
+      --par "${AUDITOR_CERT_PAR:-$(( $(nproc) > 1 ? $(nproc) - 1 : 1 ))}" \
+      --desde "$x" >"$cpu_d/out" 2>"$cpu_d/err" & pid_c=$!
+import sys
+cs, n, desde, hasta = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+cnt, acc = [], 1
+for _ in range(n):
+    acc *= len(cs)
+    cnt.append(acc)
+buf = []
+for i in range(desde, hasta):
+    x, l = i, 0
+    while l < n and x >= cnt[l]:
+        x -= cnt[l]; l += 1
+    if l >= n:
+        break
+    l += 1
+    digs = []
+    for _ in range(l):
+        digs.append(cs[x % len(cs)]); x //= len(cs)
+    buf.append(''.join(reversed(digs)))
+    if len(buf) >= 8192:
+        sys.stdout.write('\n'.join(buf) + '\n'); buf.clear()
+if buf:
+    sys.stdout.write('\n'.join(buf) + '\n')
+PY
+  while :; do
+    [ -n "$rc_g" ] || { kill -0 "$pid_g" 2>/dev/null || { wait "$pid_g"; rc_g=$?; }; }
+    [ -n "$rc_c" ] || { kill -0 "$pid_c" 2>/dev/null || { wait "$pid_c"; rc_c=$?; }; }
+    { [ "$rc_g" = 0 ] || [ "$rc_c" = 0 ]; } && break
+    [ -n "$rc_g" ] && [ -n "$rc_c" ] && break
+    sleep 1
+  done
+  [ "$rc_g" != 0 ] && kill "$pid_g" 2>/dev/null
+  [ "$rc_c" != 0 ] && kill "$pid_c" 2>/dev/null
+  wait "$pid_g" 2>/dev/null; wait "$pid_c" 2>/dev/null
+  if [ "$rc_g" = 0 ] || [ "$rc_c" = 0 ]; then
+    # el «Ninguna coincide» del rango que no halló solo confunde tras el hallazgo
+    cat "$gpu_d/err" "$cpu_d/err" | grep -v '^\[!\] Ninguna' 1>&2 || true
+    [ "$rc_g" = 0 ] && cat "$gpu_d/out" || cat "$cpu_d/out"
+    rc=0
+  else
+    cat "$gpu_d/err" "$cpu_d/err" >&2
+    [ "$rc_g" = 2 ] && [ "$rc_c" != 2 ] && aviso 'el rango GPU quedó sin probar (fichero o GPU no compatible): resultado parcial'
+    [ "$rc_c" = 2 ] && [ "$rc_g" != 2 ] && aviso 'el rango CPU quedó sin probar: resultado parcial'
+    if [ "$rc_g" = 2 ] && [ "$rc_c" = 2 ]; then rc=2; else rc=1; fi
+  fi
+  rm -rf "$gpu_d" "$cpu_d"
+  return $rc
 }
 
 menu_metodo_cert(){
   local tipo=$1 ruta=$2 opcion
   while true; do
     printf '\n=== Método · %s (%s) ===\n' "$(basename -- "$ruta")" "$(cert_desc_tipo "$tipo")"
-    printf '  1) Introducir la contraseña manualmente\n  2) Diccionario / wordlist\n  3) Fuerza bruta (acotada)\n  4) Fuerza bruta por GPU (PKCS#12)\n  0) Volver\n'
+    printf '  1) Introducir la contraseña manualmente\n  2) Diccionario / wordlist\n  3) Fuerza bruta (acotada)\n  4) Fuerza bruta por GPU (PKCS#12)\n  5) Fuerza bruta CPU+GPU (particionada, PKCS#12)\n  0) Volver\n'
     opcion=$(preguntar 'Método' 0)
     case $opcion in
       0) return 0;;
@@ -1908,6 +1999,7 @@ menu_metodo_cert(){
       2) probar_clave_diccionario "$tipo" "$ruta";;
       3) probar_clave_bruta "$tipo" "$ruta";;
       4) probar_clave_gpu "$tipo" "$ruta";;
+      5) probar_clave_hibrida "$tipo" "$ruta";;
       *) err "opción desconocida: $opcion";;
     esac
   done

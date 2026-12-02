@@ -200,6 +200,8 @@ def main():
     ap.add_argument("--ruta", required=True)
     ap.add_argument("--max", type=int, default=100000,
                     help="tope de intentos; 0 = sin límite")
+    ap.add_argument("--desde", type=int, default=0,
+                    help="desplazamiento de índice global (rango CPU del modo híbrido)")
     ap.add_argument("--par", type=int, default=0)
     args = ap.parse_args()
     par = max(1, args.par or min(32, os.cpu_count() or 8))
@@ -228,7 +230,7 @@ def main():
         return (estado["hallada"] is not None or estado["error"] is not None
                 or estado["tope"])
 
-    gen = 0
+    gen = args.desde  # indice global: los primeros <desde> los cubre la GPU en modo hibrido
     if args.tipo == "pkcs12":
         sonda = _p12_sonda(args.ruta)
         if sonda == NOMAC:
@@ -253,7 +255,7 @@ def main():
             if not clave:
                 continue
             gen += 1
-            if args.max and gen > args.max:
+            if args.max and gen - args.desde > args.max:
                 estado["tope"] = True
                 break
             lote.append(clave)

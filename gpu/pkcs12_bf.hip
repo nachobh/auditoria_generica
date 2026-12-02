@@ -361,13 +361,14 @@ static int parse_p12(uint8_t* der, size_t fsz, struct P12Info* o) {
 
 int main(int argc, char** argv) {
     const char* ruta = NULL; const char* cs = NULL;
-    int longitud = 0; unsigned long long maxn = 0;
+    int longitud = 0; unsigned long long maxn = 0, desde = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--ruta") && i + 1 < argc) ruta = argv[++i];
         else if (!strcmp(argv[i], "--cs") && i + 1 < argc) cs = argv[++i];
         else if (!strcmp(argv[i], "--longitud") && i + 1 < argc) longitud = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--max") && i + 1 < argc) maxn = strtoull(argv[++i], NULL, 10);
-        else { fprintf(stderr, "uso: pkcs12_bf --ruta F --cs CHARS --longitud N [--max M]\n"); return 2; }
+        else if (!strcmp(argv[i], "--desde") && i + 1 < argc) desde = strtoull(argv[++i], NULL, 10);
+        else { fprintf(stderr, "uso: pkcs12_bf --ruta F --cs CHARS --longitud N [--max M] [--desde I]\n"); return 2; }
     }
     if (!ruta || !cs || longitud < 1 || longitud > MAXPW) {
         fprintf(stderr, "[-] faltan argumentos o longitud fuera de 1-%d\n", MAXPW);
@@ -411,23 +412,32 @@ int main(int argc, char** argv) {
         for (int j = 0; j < uw; j++) exph[j] = be32(mac + 4 * j);
     }
 
-    /* espacio de busqueda por longitud */
+    /* espacio de busqueda por longitud; con --max dado, la saturacion de
+     * cnt/total en ~0ull es inofensiva: ningun indice del rango la alcanza
+     * y el bucle de decodificacion para antes. */
     unsigned long long cnt[MAXPW];
     unsigned long long total = 0;
     unsigned long long acc = 1;
     for (int l = 1; l <= longitud; l++) {
         if (acc > (~0ull / (unsigned long long)csLen)) {
-            fprintf(stderr, "[-] espacio de busqueda desborda 64 bits; reduce longitud\n");
-            return 2;
-        }
-        acc *= (unsigned long long)csLen;
+            if (!maxn) {
+                fprintf(stderr, "[-] espacio de busqueda desborda 64 bits; reduce longitud\n");
+                return 2;
+            }
+            acc = ~0ull;
+        } else acc *= (unsigned long long)csLen;
         cnt[l - 1] = acc;
         if (total > ~0ull - acc) total = ~0ull;
         else total += acc;
     }
     if (maxn && maxn < total) total = maxn;
-    fprintf(stderr, "[i] Espacio de busqueda: %.3g candidatos (GPU, %s, %u iteraciones)\n",
-            (double)total, is256 ? "SHA-256" : "SHA-1", (unsigned)iters);
+    if (desde >= total) {
+        fprintf(stderr, "[!] Rango vacio: --desde %llu >= total %llu\n", desde, total);
+        return 1;
+    }
+    fprintf(stderr, "[i] Espacio de busqueda: %.3g candidatos (GPU, %s, %u iteraciones)%s\n",
+            (double)(total - desde), is256 ? "SHA-256" : "SHA-1", (unsigned)iters,
+            desde ? " — rango por indice" : "");
 
     uint32_t *d_cv0, *d_exp; uint8_t* d_macdata; char* d_cs;
     unsigned long long* d_cnt; int* d_found; unsigned long long* d_idx;
@@ -452,7 +462,7 @@ int main(int argc, char** argv) {
     (void)hipMemcpy(d_cnt, cnt, sizeof(unsigned long long) * (size_t)longitud,
               hipMemcpyHostToDevice);
 
-    unsigned long long done = 0, visto = 0;
+    unsigned long long done = desde, visto = desde;
     while (done < total) {
         unsigned long long batch = total - done < BATCH ? total - done : BATCH;
         (void)hipMemset(d_found, 0, sizeof(int));
@@ -489,6 +499,6 @@ int main(int argc, char** argv) {
             fprintf(stderr, "  %llu candidatos probados…\n", done);
         }
     }
-    fprintf(stderr, "[!] Ninguna de las %llu contraseñas probadas coincide\n", done);
+    fprintf(stderr, "[!] Ninguna de las %llu contraseñas probadas coincide\n", done - desde);
     return 1;
 }
