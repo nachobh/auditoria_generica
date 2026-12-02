@@ -3,6 +3,13 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.19.0] - 2026-12-02
+### Añadido
+- **`AUDITOR_CERT_MAX=0` significa ahora sin límite** (antes cortaba en el
+  primer candidato). Afecta al driver (`--max 0`) y al generador de fuerza
+  bruta. El tope se lee al arrancar el script — no es modificable en caliente
+  — y un valor no numérico avisa y cae al defecto 100000 en vez de reventar.
+
 ## [1.18.0] - 2026-12-02
 ### Añadido
 - **Verificación MAC-only de PKCS#12 vía ctypes a libcrypto** en

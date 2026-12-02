@@ -974,7 +974,9 @@ Antes de verificar, el fichero se **reconoce por su contenido** (cabeceras y
 sondas OpenSSL), no por la extensión: si un `.cer` es en realidad un `.p12`
 (típico export de Windows) el auditor avisa y lo trata como PKCS#12. Los
 candidatos nunca se imprimen durante la prueba; la contraseña hallada sí. El
-tope de intentos es `AUDITOR_CERT_MAX` (por defecto 100 000). En OpenSSH, JKS y
+tope de intentos es `AUDITOR_CERT_MAX` (por defecto 100 000; **0 = sin
+límite**). Se lee al arrancar el script: cambiarlo a mitad de una tanda exige
+relanzar; no existe forma de modificar el tope de un proceso ya en marcha. En OpenSSH, JKS y
 CMS pwri la contraseña viaja como argumento del comando (visible en `ps` para
 otros usuarios locales): son las únicas variantes sin paso de contraseña por
 stdin.
