@@ -3,6 +3,21 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.14.0] - 2026-12-02
+### Añadido
+- **Apartado 8 del menú de ficheros → submenú de certificados y claves
+  cifradas**: siete formatos (PKCS#12 `.p12`/`.pfx`, X.509 PEM y DER `.cer`,
+  PKCS#7/CMS `.p7b`/`.p7c`/`.p7m`, clave privada PEM cifrada PKCS#8 o
+  tradicional, clave OpenSSH y Java KeyStore `.jks`), cada uno con tres
+  métodos: contraseña manual, diccionario/wordlist (ruta o `listar` sobre
+  `wordlists/`) y fuerza bruta acotada (juego de caracteres × longitud 1-8).
+  El formato se reconoce por contenido (cabeceras + sondas OpenSSL) y
+  redirige si la extensión miente (`.cer` que es `.p12`). Veredictos honestos
+  donde no hay contraseña (X.509, `.p7b` de sólo certificados, claves sin
+  cifrar). Tope duro `AUDITOR_CERT_MAX` (100 000 por defecto); candidatos
+  enmascarados durante la prueba. Tests: `test_certificados.py` (fixtures
+  reales de openssl/ssh-keygen/keytool).
+
 ## [1.13.0] - 2026-11-19
 ### Añadido
 - `java-audit` (`--modo jvm`): auditoría local no destructiva de Java4Shell
