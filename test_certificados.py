@@ -43,6 +43,9 @@ class CertificadosTests(unittest.TestCase):
         assert sh(["openssl", "pkcs12", "-export", "-inkey", str(d / "k.pem"),
                    "-in", str(d / "c.pem"), "-out", str(d / "tB.p12"),
                    "-passout", "pass:B"]).returncode == 0
+        assert sh(["openssl", "pkcs12", "-export", "-inkey", str(d / "k.pem"),
+                   "-in", str(d / "c.pem"), "-out", str(d / "t_nomac.p12"),
+                   "-passout", f"pass:{PASS}", "-nomac"]).returncode == 0
         assert sh(["openssl", "pkcs8", "-topk8", "-in", str(d / "k.pem"),
                    "-out", str(d / "k8enc.pem"),
                    "-passout", f"pass:{PASS}"]).returncode == 0
@@ -66,8 +69,12 @@ class CertificadosTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.td.cleanup()
 
+    def setUp(self):
+        self.proceso = None
+
     def tearDown(self):
-        self.assertEqual(self.proceso.returncode, 0, self.proceso.stderr)
+        if self.proceso is not None:
+            self.assertEqual(self.proceso.returncode, 0, self.proceso.stderr)
 
     def navega(self, teclas, env=None):
         with tempfile.TemporaryDirectory() as estado:
@@ -137,6 +144,25 @@ class CertificadosTests(unittest.TestCase):
         salida = self.proceso.stdout + self.proceso.stderr
         self.assertIn("se verificará como tal", salida)
         self.assertIn(f"Contraseña hallada al candidato 3: {PASS}", salida)
+
+    def test_driver_paralelo_halla_y_reporta_indice(self):
+        driver = Path(__file__).with_name("cert_bucle.py")
+        wl = "".join(f"falsa{i}\n" for i in range(500)) + f"{PASS}\n"
+        p = subprocess.run(["python3", str(driver), "--tipo", "pkcs12",
+                            "--ruta", str(self.d / "t.p12"), "--par", "16"],
+                           input=wl, capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout.strip(), PASS)  # sólo la contraseña por stdout
+        self.assertIn("hallada al candidato 501", p.stderr)
+
+    def test_driver_fichero_sin_mac_no_verificable(self):
+        driver = Path(__file__).with_name("cert_bucle.py")
+        p = subprocess.run(["python3", str(driver), "--tipo", "pkcs12",
+                            "--ruta", str(self.d / "t_nomac.p12")],
+                           input="x\ny\n", capture_output=True, text=True,
+                           timeout=60)
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("código de integridad (MAC)", p.stderr)
 
     def test_wordlist_listar_usa_directorio_del_kit(self):
         with tempfile.TemporaryDirectory() as wls:

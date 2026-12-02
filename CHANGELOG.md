@@ -3,6 +3,18 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.16.0] - 2026-12-02
+### Añadido
+- **Motor paralelo para diccionario y fuerza bruta de certificados**
+  (`cert_bucle.py`): charco de procesos que lanza openssl/ssh-keygen/keytool
+  en paralelo (`AUDITOR_CERT_PAR`, por defecto `nproc`; ~6 300 c/s medidos
+  frente a ~400 en serie). La contraseña se comunica por stdout y los
+  mensajes por stderr; el número de candidato reportado es el orden de
+  generación (determinista pese al paralelismo). GPU descartada con criterio:
+  hashcat 7 carece de modos PKCS#12/JKS/OpenSSH/PKCS#7 y john (build OMP) no
+  los cubre por OpenCL — se documenta en el README. Un `.p12` sin MAC
+  (`-nomac`) se declara no verificable (código 2).
+
 ## [1.15.0] - 2026-12-02
 ### Cambiado
 - **Fuerza bruta de certificados**: ocho juegos de caracteres (dígitos,

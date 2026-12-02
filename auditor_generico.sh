@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.15.0"
+VERSION="1.16.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -296,6 +296,7 @@ Ejemplos:
 Variables de entorno (opcional):
   AUDITOR_WORDLISTS        directorio con las wordlists (por defecto ./wordlists)
   AUDITOR_CERT_MAX         tope de intentos en certificados (por defecto 100000)
+  AUDITOR_CERT_PAR         procesos de verificación en paralelo (por defecto nproc)
   AUDITOR_HASHCAT          ruta al binario de hashcat
   AUDITOR_JOHN             ruta al binario de john
   AUDITOR_RULES            directorio de reglas hashcat
@@ -1722,30 +1723,15 @@ cert_verificar(){
 }
 
 bucle_cert(){
-  # Lee candidatos por stdin (uno por línea) contra TIPO/RUTA. 0 hallada / 1 agotada / 2 error
-  local tipo=$1 ruta=$2 clave n=0 rc
-  while IFS= read -r clave || [ -n "$clave" ]; do
-    [ -n "$clave" ] || continue
-    n=$((n+1))
-    if [ "$n" -gt "$CERT_MAX_INTENTOS" ]; then
-      aviso "Límite de $CERT_MAX_INTENTOS intentos alcanzado (ajusta con AUDITOR_CERT_MAX); sin resultado"
-      return 1
-    fi
-    if [ $((n % 10000)) -eq 0 ]; then printf '  %d candidatos probados…\n' "$n" >&2; fi
-    cert_verificar "$tipo" "$ruta" "$clave"; rc=$?
-    case $rc in
-      0) ok "Contraseña hallada al candidato $n: $clave"; return 0;;
-      2) if [ "$CERT_MSG" = 'sin-MAC' ]; then
-           aviso 'El archivo no contiene un código de integridad (MAC) para verificar la contraseña'
-         else
-           err 'El formato del fichero no es el esperado; compruébalo o cambia de opción'
-         fi
-         return 2;;
-    esac
-  done
-  if [ "$n" -eq 0 ]; then err 'La lista de candidatos está vacía'; return 2; fi
-  aviso "Ninguna de las $n contraseñas probadas coincide"
-  return 1
+  # Delegado a cert_bucle.py: CPU en paralelo (ningún motor tiene kernel GPU
+  # para PKCS#12/JKS/OpenSSH/PKCS#7; el cuello es el arranque de proceso).
+  # El driver imprime sus mensajes por stderr y devuelve 0 hallada / 1 agotada / 2 error
+  local tipo=$1 ruta=$2 clave rc
+  clave=$(python3 "$SCRIPT_DIR/cert_bucle.py" --tipo "$tipo" --ruta "$ruta" \
+          --max "$CERT_MAX_INTENTOS" --par "${AUDITOR_CERT_PAR:-$(nproc)}")
+  rc=$?
+  unset clave
+  return $rc
 }
 
 preguntar_wordlist(){

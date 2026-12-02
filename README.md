@@ -979,6 +979,15 @@ CMS pwri la contraseña viaja como argumento del comando (visible en `ps` para
 otros usuarios locales): son las únicas variantes sin paso de contraseña por
 stdin.
 
+**Motor:** el diccionario y la fuerza bruta los ejecuta `cert_bucle.py` con un
+charco de **procesos** en paralelo (`AUDITOR_CERT_PAR`, por defecto `nproc`;
+medido ~6 300 candidatos/s frente a ~400 en serie en un Ryzen AI Max+ 395).
+GPU no hay para estos formatos: hashcat 7 no tiene modo PKCS#12, JKS, OpenSSH
+ni PKCS#7 (el KDF de MAC de PKCS#12 es el PRF propio de la RFC 7292, no
+PBKDF2 genérico), y la compilación local de john es OMP sin OpenCL; la
+aceleración real es el CPU paralelo, porque el cuello es el arranque de
+proceso por candidato, no la cripto.
+
 ### Navaja suiza PHP/OWASP (v1.9.0)
 
 - **`--modo java-audit` / `--modo jvm`**: auditoría local no destructiva de
