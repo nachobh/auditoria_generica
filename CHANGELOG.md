@@ -3,6 +3,19 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.23.2] - 2026-12-02
+### Arreglado
+- **El motor GPU bajo `sudo` usaba un binario rancio**: con `sudo`, `$HOME`
+  vale `/root`, así que la caché de compilación era `/root/.cache/...` y un
+  binario compilado allí antes de un fix seguía ganando para siempre (el
+  usuario veía «no compatible con la ruta GPU» con ficheros ya corregidos).
+  `bin_gpu()` ahora: (1) bajo sudo compila y busca en la caché del USUARIO
+  real (`SUDO_USER`), no en la de root; (2) si la fuente `.hip` es más
+  reciente que el binario, lo recompila en vez de aceptarlo; (3) tras
+  compilar como root, hace `chown` al usuario para que pueda recompilar sin
+  sudo. (Mismo familia de problemas que «nunca arrancar servicios como
+  root».)
+
 ## [1.23.1] - 2026-12-02
 ### Arreglado
 - **Wordlists con bytes que no son UTF-8 válido** (p. ej. «ñ» en Latin-1 de

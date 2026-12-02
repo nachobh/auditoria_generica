@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.23.1"
+VERSION="1.23.2"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -1877,21 +1877,36 @@ PY
 bin_gpu(){
   # Imprime la ruta del motor GPU HIP (resuelta o compilada bajo demanda) o
   # avisa y devuelve 1. AUDITOR_GPU_CRACK fuerza una ruta alternativa.
-  local bin="${AUDITOR_GPU_CRACK:-}" c
+  local bin="${AUDITOR_GPU_CRACK:-}" c home hip
+  hip="$SCRIPT_DIR/gpu/pkcs12_bf.hip"
+  # bajo sudo $HOME=/root: compartir la caché del usuario real (un solo
+  # binario, siempre el más reciente, no uno rancio compilado como root)
+  home="$HOME"
+  if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+    home=$(getent passwd "$SUDO_USER" | cut -d: -f6)
+    [ -n "$home" ] || home="$HOME"
+  fi
   if [ -z "$bin" ]; then
-    for c in "$SCRIPT_DIR/gpu/pkcs12_bf" "$HOME/.cache/kit-auditoria-claves/pkcs12_bf"; do
-      [ -x "$c" ] && { printf '%s' "$c"; return 0; }
+    for c in "$SCRIPT_DIR/gpu/pkcs12_bf" "$home/.cache/kit-auditoria-claves/pkcs12_bf"; do
+      [ -x "$c" ] || continue
+      # binario obsoleto (fuente HIP más reciente): recompilar si se puede
+      if command -v hipcc >/dev/null 2>&1 && [ -f "$hip" ] && [ "$hip" -nt "$c" ]; then
+        continue
+      fi
+      printf '%s' "$c"; return 0
     done
   fi
-  if [ -z "$bin" ] && [ -f "$SCRIPT_DIR/gpu/pkcs12_bf.hip" ] \
-       && command -v hipcc >/dev/null 2>&1; then
-    local gfx out="$HOME/.cache/kit-auditoria-claves/pkcs12_bf"
+  if [ -z "$bin" ] && [ -f "$hip" ] && command -v hipcc >/dev/null 2>&1; then
+    local gfx out="$home/.cache/kit-auditoria-claves/pkcs12_bf"
     gfx=$(rocminfo 2>/dev/null | grep -oE 'gfx[0-9a-z]+' | head -1)
-    mkdir -p "$HOME/.cache/kit-auditoria-claves"
+    mkdir -p "$home/.cache/kit-auditoria-claves"
     info "compilando el motor GPU (una sola vez)…" 1>&2
     if hipcc -O2 ${gfx:+--offload-arch=$gfx} -Wl,-rpath,/opt/rocm/lib \
-         -o "$out" "$SCRIPT_DIR/gpu/pkcs12_bf.hip" 2>"$out.compile.log"; then
+         -o "$out" "$hip" 2>"$out.compile.log"; then
       bin=$out
+      # compilado bajo sudo: que pueda recompilarlo el usuario sin permisos root
+      [ -n "${SUDO_UID:-}" ] && chown "$SUDO_UID":"${SUDO_GID:-$SUDO_UID}" \
+        "$out" "$out.compile.log" 2>/dev/null
     else
       aviso 'la compilación del motor GPU falló; usa la fuerza bruta de CPU (opción 3)' 1>&2
       tail -2 "$out.compile.log" >&2
