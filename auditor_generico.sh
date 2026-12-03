@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.23.3"
+VERSION="1.24.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -1948,19 +1948,19 @@ probar_clave_hibrida(){
   bin=$(bin_gpu) || return 0
   preguntar_juego_bruta || return 0
   cs=$CS_BF; longitud=$LONG_BF
-  read -r total x < <(python3 - "$cs" "$longitud" "$CERT_MAX_INTENTOS" <<'PY'
+  read -r total x x1 < <(python3 - "$cs" "$longitud" "$CERT_MAX_INTENTOS" <<'PY'
 import sys
 cs, n, maxn = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 total = sum(len(cs) ** i for i in range(1, n + 1))
 if maxn:
     total = min(total, maxn)
 x = total * 84 // 100
-if x > 2**63 - 1:
-    x = 2**63 - 1  # el binario GPU indexa en 64 bits
-print(total, x)
+print(total, x, x + 1)
 PY
 )
-  if [ "$x" -lt 1 ]; then
+  # x puede tener más dígitos que intmax (espacios >2^63): comparar como
+  # cadena; x == 0 es el unico caso «demasiado pequeño para partirlo»
+  if [ "$x" = "0" ]; then
     aviso 'espacio demasiado pequeño para partirlo; usa la opción 3 o 4'
     return 0
   fi
@@ -1974,8 +1974,15 @@ PY
   fi
   gpu_d=$(mktemp -d); cpu_d=$(mktemp -d)
   local pid_g=
-  if [ "$x" -gt 0 ]; then
-    info "partición: GPU candidatos 1..$x · CPU candidatos $((x+1))..$total"
+  # job control SOLO alrededor de los dos lanzamientos: cada motor (y la
+  # tubería generador|cert_bucle entera, workers incluidos) queda en su
+  # propio grupo de procesos y se puede matar de golpe; sin esto, matar a
+  # cert_bucle deja al generador bloqueado escribiendo en la tubería llena
+  # y el wait final no vuelve (con espacios >2^64 el CPU nunca se acaba
+  # solo, que es lo que ocultaba el bug en espacios pequeños).
+  set -m
+  if [ "$x" != "0" ]; then
+    info "partición: GPU candidatos 1..$x · CPU candidatos $x1..$total"
     "$bin" --ruta "$ruta" --cs "$cs" --longitud "$longitud" --max "$x" \
         >"$gpu_d/out" 2>"$gpu_d/err" & pid_g=$!
   else
@@ -2015,9 +2022,22 @@ PY
     [ -n "$rc_g" ] && [ -n "$rc_c" ] && break
     sleep 1
   done
-  [ "$rc_g" != 0 ] && kill "$pid_g" 2>/dev/null
-  [ "$rc_c" != 0 ] && kill "$pid_c" 2>/dev/null
+  # $! de «gen | cert_bucle &» es el último elemento de la tubería: hay que
+  # matar el GRUPO entero (generador, cert_bucle y sus workers). Con set -m
+  # activo arriba cada lanzamiento tiene pgid propio; se comprueba que no sea
+  # el del propio shell antes de matar por grupo.
+  _mata_familia(){
+    local p=$1 g self
+    [ -n "$p" ] || return 0
+    self=$(ps -o pgid= -p $$ 2>/dev/null | tr -d '[:space:]')
+    g=$(ps -o pgid= -p "$p" 2>/dev/null | tr -d '[:space:]')
+    [ -n "$g" ] && [ "$g" != "$self" ] && kill -- "-$g" 2>/dev/null
+    kill "$p" 2>/dev/null
+  }
+  [ "$rc_g" != 0 ] && _mata_familia "$pid_g"
+  _mata_familia "$pid_c"
   wait "$pid_g" 2>/dev/null; wait "$pid_c" 2>/dev/null
+  set +m
   if [ "$rc_g" = 0 ] || [ "$rc_c" = 0 ]; then
     # el «Ninguna coincide» del rango que no halló solo confunde tras el hallazgo
     cat "$gpu_d/err" "$cpu_d/err" | grep -v '^\[!\] Ninguna' 1>&2 || true
