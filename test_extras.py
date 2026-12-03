@@ -565,5 +565,58 @@ class ExtraTests(unittest.TestCase):
                 self.assertEqual(ruta_lista(ruta_con_tilde), lista)
 
 
+class DniUtilsTests(unittest.TestCase):
+    """Utilidades DNI (v1.26.0): CLI --tipo dni-utils y submenú guiado
+    Otros → Utilidades DNI (entrada nativa, sin OP en MENU)."""
+
+    def cli(self, *args):
+        with tempfile.TemporaryDirectory() as estado:
+            entorno = dict(os.environ, XDG_STATE_HOME=estado)
+            return subprocess.run(["bash", str(AUDITOR), *args],
+                                  capture_output=True, text=True,
+                                  timeout=30, env=entorno)
+
+    def test_dni_comprobar_valido_los_cuatro_formatos(self):
+        for dni in ("12345678Z", "12345678-Z", "12345678z", "12345678-z"):
+            r = self.cli("--tipo", "dni-utils", "--modo", "comprobar",
+                         "--dni", dni)
+            self.assertEqual(r.returncode, 0, f"{dni}: {r.stderr}")
+            self.assertIn("DNI válido", r.stdout + r.stderr)
+
+    def test_dni_comprobar_letra_incorrecta_rc1(self):
+        r = self.cli("--tipo", "dni-utils", "--modo", "comprobar",
+                     "--dni", "12345678A")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("NO válido", r.stdout + r.stderr)
+
+    def test_dni_comprobar_formato_malo_rc2(self):
+        r = self.cli("--tipo", "dni-utils", "--modo", "comprobar",
+                     "--dni", "1234567A")
+        self.assertEqual(r.returncode, 2, r.stdout)
+
+    def test_dni_aleatorio_formato_cero_relleno(self):
+        import re
+        r = self.cli("--modo", "dni", "--cantidad", "5")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        salida = r.stdout + r.stderr
+        self.assertEqual(
+            len(re.findall(r"DNI: \d{8}[TRWAGMYFPDXBNJZSQVHLCKE]", salida)), 5)
+
+    def test_dni_menu_navegacion(self):
+        # grupo 4 (Otros) → 9 (Utilidades DNI) → 2 (aleatorio) →
+        # 1 (comprobar) → dni → volver → volver → salir
+        with tempfile.TemporaryDirectory() as estado:
+            entorno = dict(os.environ, XDG_STATE_HOME=estado)
+            r = subprocess.run(["bash", str(AUDITOR)],
+                               input="4\n9\n2\n1\n12345678Z\n0\n0\n0\n",
+                               capture_output=True, text=True, timeout=30,
+                               env=entorno)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        salida = r.stdout + r.stderr
+        self.assertIn("Utilidades DNI", r.stdout)
+        self.assertIn("DNI válido", salida)
+        self.assertRegex(salida, r"DNI aleatorio: \d{8}[TRWAGMYFPDXBNJZSQVHLCKE]")
+
+
 if __name__ == "__main__":
     unittest.main()
