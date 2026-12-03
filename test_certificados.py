@@ -582,6 +582,50 @@ class GpuTests(unittest.TestCase):
         self.assertEqual(self.proceso.returncode, 0, self.proceso.stderr)
         self.assertIn("Contraseña hallada al candidato 1110: 999", salida)
 
+    def test_gpu_diccionario_halla_y_reanuda(self):
+        # --wl: el kernel lee el diccionario (línea = índice global,
+        # comparable con CPU); «42» está en la línea 3 de la wordlist
+        (self.d / "wl42.txt").write_text("mala1\nmala2\n42\nmala3\n")
+        r = subprocess.run(
+            [self.bin, "--ruta", str(self.d / "t42.p12"), "--wl",
+             str(self.d / "wl42.txt")],
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("hallada al candidato 3: 42", r.stderr)
+        self.assertEqual(r.stdout.strip(), "42")
+        # --desde 3: la respuesta queda atrás → agotada sin falso hallazgo
+        r = subprocess.run(
+            [self.bin, "--ruta", str(self.d / "t42.p12"), "--wl",
+             str(self.d / "wl42.txt"), "--desde", "3"],
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 1, r.stderr)
+
+    def test_cli_dictionary_motor_gpu(self):
+        # la CLI pasa --motor gpu al binario y el hint conserva el motor
+        (self.d / "wl42.txt").write_text("mala1\nmala2\n42\n")
+        with tempfile.TemporaryDirectory() as estado:
+            r = subprocess.run(
+                ["bash", str(AUDITOR), "--tipo", "cert-crack", "--modo",
+                 "dictionary", "--ruta", str(self.d / "t42.p12"), "--wl",
+                 str(self.d / "wl42.txt"), "--motor", "gpu"],
+                capture_output=True, text=True, timeout=120,
+                env=dict(os.environ, XDG_STATE_HOME=estado,
+                         AUDITOR_GPU_CRACK=self.bin))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Contraseña hallada al candidato 3: 42",
+                      r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as estado:
+            r = subprocess.run(
+                ["bash", str(AUDITOR), "--tipo", "cert-crack", "--modo",
+                 "dictionary", "--ruta", str(self.d / "t42.p12"), "--wl",
+                 str(self.d / "wl42.txt"), "--motor", "gpu"],
+                capture_output=True, text=True, timeout=120,
+                env=dict(os.environ, XDG_STATE_HOME=estado,
+                         AUDITOR_GPU_CRACK=self.bin,
+                         AUDITOR_CERT_MAX="2"))
+        salida = r.stdout + r.stderr
+        self.assertIn("--motor gpu --ultima-palabra 'mala2'", salida)
+
     def test_menu_hibrido_gpu_incompatible_cubre_cpu_completo(self):
         # PBMAC1: la GPU no puede; la criba previa debe dar el espacio
         # COMPLETO a la CPU (no solo el 16 %) y hallar «42» (candidato 53)

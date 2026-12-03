@@ -280,11 +280,20 @@ archivos), `--ampliar`, `--yes` (sin preguntar), `--guardar-secretos` (conserva 
 `--max-min N` (omite trabajos estimados sobre N minutos), `--sin-calibrar`
 (estimaciones sin medir), `--wl lista1,lista2` (sustituye niveles 1-2;
 `@todos` = todas las de `wordlists/`),
-`--formato NOMBRE` (formato john si hay duda), `--rainbow-dir DIR`.
+`--formato NOMBRE` (formato john si hay duda), `--rainbow-dir DIR`,
+`--desde-trabajo NOMBRE` (v1.27.0: en auditorías offline omite del plan los
+trabajos anteriores al nombrado — el punto que imprime el auditor al
+interrumpir con Ctrl-C — y arranca por él).
+
+Al interrumpir una tanda offline con Ctrl-C, el auditor deja de lanzar
+trabajos e imprime el comando exacto de continuación
+(`… --motor X --nivel Y --desde-trabajo n3_darkc0de_best66 objetivo.rar`).
 
 Elección de motor y límite de recursos: `--motor auto|hashcat|john` fuerza el
-motor (por defecto `auto`; `--tool` es su alias) y en el menú guiado se pregunta
-igual. `--cpu N` limita los motores y su calibración a N núcleos disponibles
+motor (por defecto `auto`; `--tool` es su alias). En el menú guiado, sin
+`--motor` explícito y con ambos motores instalados, se pregunta
+«1) GPU (hashcat) 2) CPU (john) 3) auto» (v1.27.0; en wifi 22000/16800 no se
+ofrece john: no sabe leer ese hash). `--cpu N` limita los motores y su calibración a N núcleos disponibles
 en la afinidad del proceso con `taskset` (por defecto
 `auto` = sin límite; útil para no saturar la máquina mientras trabaja otra
 cosa). `--carga 1-4` fija el nivel de carga de hashcat `-w` (por defecto 4;
@@ -1064,6 +1073,15 @@ sin resultado, el auditor imprime el comando exacto para continuar
 reanudación localiza la palabra en la lista que estaba en curso y salta las
 previas. Los mensajes de progreso incluyen el tiempo transcurrido
 (`14 507 776 candidatos probados durante 00:01:42…`).
+
+**Diccionario por GPU (v1.27.0, sólo PKCS#12):** el kernel HIP lee el
+diccionario línea a línea (`--wl fichero|-`), con `--desde` para saltar las
+ya probadas; el número de línea es el índice global, comparable con la ruta
+CPU. En el menú se pregunta el motor (CPU/GPU) y por CLI se elige con
+`--modo dictionary --motor gpu` (compatible con `--wl all` y con la
+reanudación: el comando impreso lleva `--motor gpu`). Las palabras de más de
+24 caracteres se omiten en GPU (el kernel las descarta y el aviso aparece al
+agotar la lista): para claves largas, CPU.
 
 ### Utilidades DNI (v1.26.0)
 

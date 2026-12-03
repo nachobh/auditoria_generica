@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.26.0"
+VERSION="1.27.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -90,6 +90,8 @@ TASA_JOHN=10000
 TASA_EXT=0
 MEDIDA=0
 declare -A TASA_CACHE=()
+DESDE_TRABAJO=
+FASE_INTERRUMPIDA=
 JOBS=()
 declare -A JOB_SKIP=()
 declare -A PISTAS=()
@@ -274,6 +276,9 @@ Opciones:
   --tiempo N                   atajo según el modo: segundos para pmkid y
                                wps-scan; segundos bkcrack para zip-conocido;
                                minutos (--max-min) en objetivos offline
+  --desde-trabajo NOMBRE  en auditorías offline, omite los trabajos del plan
+              anteriores a NOMBRE (el punto que imprime el auditor al
+              interrumpir con Ctrl-C); el trabajo nombrado sí se ejecuta
   --motor auto|hashcat|john    motor principal (por defecto auto; alias: --tool)
   --cpu N|auto                 limitar los motores a N núcleos de CPU con
                                taskset (por defecto auto = sin límite)
@@ -614,6 +619,19 @@ elegir_motor(){
     if [ -z "$EXT_CMD" ]; then err "tipo externo: falta --externo-cmd 'CMD %P'"; return 1; fi
     MOTOR=externo
     return 0
+  fi
+  # en wifi 22000/16800 john no puede leer el hash: no ofrecer la opción CPU
+  if [ -z "$MOTOR_ARG" ] && [ -t 0 ] && [ -x "$HC" ] && [ -x "$JOHN" ] \
+     && [ "$FMT" != wifi22000 ] && [ "$FMT" != wifi16800 ]; then
+    # sin --motor explícito y en terminal: dejar elegir (GPU = hashcat HIP,
+    # CPU = john; en esta máquina el john del kit es build OMP sin OpenCL)
+    local em
+    em=$(preguntar 'Motor: 1) GPU (hashcat) 2) CPU (john) 3) auto (GPU con repliegue a CPU)' 3) || em=3
+    case "$em" in
+      1) MOTOR_ARG=hashcat;;
+      2) MOTOR_ARG=john;;
+      *) MOTOR_ARG=;;
+    esac
   fi
   case "$MOTOR_ARG" in
     hashcat|john) MOTOR=$MOTOR_ARG;;
@@ -1065,7 +1083,11 @@ ejecutar(){
     fi
     if [ -s "$PASSFILE" ]; then FASE=$nom; return 0; fi
     if extraer_pass; then FASE=$nom; return 0; fi
-    if [ "$INT" -eq 1 ]; then aviso "interrumpido por el usuario"; break; fi
+    if [ "$INT" -eq 1 ]; then
+      FASE_INTERRUMPIDA=$nom
+      aviso "interrumpido por el usuario"
+      break
+    fi
     i=$((i+1))
     idx=$((idx+1))
   done
@@ -1824,16 +1846,25 @@ def _emit(s):
         os._exit(0)
 
 
-buf = []
-for i in range(desde, hasta):
-    L = LET[i % 23]
-    if fmt in (2, 4):
-        L = L.lower()
-    buf.append(f"{i:08d}" + ("-" if fmt >= 3 else "") + L)
-    if len(buf) >= 8192:
-        _emit("\n".join(buf) + "\n"); buf.clear()
-if buf:
-    _emit("\n".join(buf) + "\n")
+def _gen():
+    buf = []
+    for i in range(desde, hasta):
+        L = LET[i % 23]
+        if fmt in (2, 4):
+            L = L.lower()
+        buf.append(f"{i:08d}" + ("-" if fmt >= 3 else "") + L)
+        if len(buf) >= 8192:
+            _emit("\n".join(buf) + "\n"); buf.clear()
+    if buf:
+        _emit("\n".join(buf) + "\n")
+
+
+try:
+    _gen()
+except KeyboardInterrupt:
+    # Ctrl-C: el auditor imprime el aviso y el punto de reanudación; aquí
+    # solo evitar el traceback
+    os._exit(130)
 PY
 }
 
@@ -1880,6 +1911,27 @@ for _ in range(int(sys.argv[1])):
     n = secrets.randbelow(10**8)
     print(f"{n:08d}{LET[n % 23]}")
 PY
+}
+
+bucle_cert_gpu_wl(){
+  # Diccionario por GPU (sólo PKCS#12 compatible): el binario lee las líneas
+  # (--wl ruta o «-» = stdin), salta --desde y reporta el índice de línea,
+  # comparable con la ruta CPU. Deja CERT_REANUDA como bucle_cert.
+  local ruta=$1 wl=$2 desde=${3:-0} bin rf rc
+  bin=$(bin_gpu) || return 2
+  CERT_REANUDA=
+  rf=$(mktemp)
+  if [ "$wl" = - ]; then
+    CERT_RESUME_FILE="$rf" "$bin" --ruta "$ruta" --wl - \
+        --max "$CERT_MAX_INTENTOS" --desde "$desde"
+  else
+    CERT_RESUME_FILE="$rf" "$bin" --ruta "$ruta" --wl "$wl" \
+        --max "$CERT_MAX_INTENTOS" --desde "$desde"
+  fi
+  rc=$?
+  CERT_REANUDA=$(head -n1 "$rf" 2>/dev/null)
+  rm -f "$rf"
+  return $rc
 }
 
 bucle_cert(){
@@ -1956,12 +2008,29 @@ probar_clave_manual(){
 }
 
 probar_clave_diccionario(){
-  # $3 = wordlist ya elegida (CLI; vacío → preguntar), $4 = --ultima-palabra
-  local tipo=$1 ruta=$2 wl=${3:-} ultima=${4:-} rc=0 f j k desde
+  # $3 = wordlist ya elegida (CLI; vacío → preguntar), $4 = --ultima-palabra,
+  # $5 = motor (cpu|gpu; vacío = preguntar en terminal si hay GPU y el
+  # fichero es PKCS#12, con CPU por defecto)
+  local tipo=$1 ruta=$2 wl=${3:-} ultima=${4:-} motor=${5:-} rc=0 f j k desde
   if [ -z "$wl" ]; then
     wl=$(preguntar_wordlist) || rc=$?
     [ "$rc" -eq 0 ] || return 0
   fi
+  if [ -z "$motor" ] && [ "$tipo" = pkcs12 ] && [ -t 0 ] \
+     && [ -n "$(bin_gpu 2>/dev/null)" ]; then
+    local mp
+    mp=$(preguntar 'Motor: 1) CPU 2) GPU (PKCS#12)' 1) || mp=1
+    [ "$mp" = 2 ] && motor=gpu || motor=cpu
+  fi
+  if [ "$motor" = gpu ]; then
+    local bing
+    bing=$(bin_gpu) || { err 'motor GPU no disponible'; return 2; }
+    "$bing" --ruta "$ruta" --comprobar >/dev/null 2>&1 || {
+      err 'este fichero no es compatible con la GPU (PBMAC1, sin MAC u otro digest); usa el motor CPU'
+      return 2; }
+  fi
+  local motor_flag=
+  [ "$motor" = gpu ] && motor_flag=' --motor gpu'
   if [ "$wl" = "@todos" ]; then
     local -a todas=()
     while IFS= read -r f; do todas+=("$WL_DIR/$f"); done < <(
@@ -1985,12 +2054,19 @@ probar_clave_diccionario(){
     info "Diccionario contra $(basename -- "$ruta"): ${#todas[@]} listas concatenadas de $WL_DIR · límite $CERT_MAX_INTENTOS intentos"
     # sustitución de procesos: si bucle_cert halla pronto, el cat muere por
     # SIGPIPE sin contaminar el código de salida (pipefail)
-    bucle_cert "$tipo" "$ruta" "$desde" < <(
-      if [ "$desde" -gt 0 ]; then tail -n +"$((k+1))" -- "${todas[$j]}"
-      else cat -- "${todas[0]}"; fi
-      for ((f=j+1; f<${#todas[@]}; f++)); do cat -- "${todas[$f]}"; done)
+    if [ "$motor" = gpu ]; then
+      bucle_cert_gpu_wl "$ruta" - "$desde" < <(
+        if [ "$desde" -gt 0 ]; then tail -n +"$((k+1))" -- "${todas[$j]}"
+        else cat -- "${todas[0]}"; fi
+        for ((f=j+1; f<${#todas[@]}; f++)); do cat -- "${todas[$f]}"; done)
+    else
+      bucle_cert "$tipo" "$ruta" "$desde" < <(
+        if [ "$desde" -gt 0 ]; then tail -n +"$((k+1))" -- "${todas[$j]}"
+        else cat -- "${todas[0]}"; fi
+        for ((f=j+1; f<${#todas[@]}; f++)); do cat -- "${todas[$f]}"; done)
+    fi
     rc=$?
-    [ "$rc" != 0 ] && hint_reanudar "--modo dictionary --ruta '$ruta' --wl all"
+    [ "$rc" != 0 ] && hint_reanudar "--modo dictionary --ruta '$ruta' --wl all$motor_flag"
     return $rc
   fi
   [[ "$wl" = /* ]] || wl="$PWD/$wl"
@@ -2005,13 +2081,16 @@ probar_clave_diccionario(){
     info "Reanudando tras la línea $desde de $(basename -- "$wl")"
   fi
   info "Diccionario contra $(basename -- "$ruta"): límite $CERT_MAX_INTENTOS intentos"
-  if [ "$desde" -gt 0 ]; then
+  if [ "$motor" = gpu ]; then
+    # el binario salta las líneas él mismo (--desde), mismo índice de línea
+    bucle_cert_gpu_wl "$ruta" "$wl" "$desde"
+  elif [ "$desde" -gt 0 ]; then
     bucle_cert "$tipo" "$ruta" "$desde" < <(tail -n +"$((desde+1))" -- "$wl")
   else
     bucle_cert "$tipo" "$ruta" 0 < "$wl"
   fi
   rc=$?
-  [ "$rc" != 0 ] && hint_reanudar "--modo dictionary --ruta '$ruta' --wl '$wl'"
+  [ "$rc" != 0 ] && hint_reanudar "--modo dictionary --ruta '$ruta' --wl '$wl'$motor_flag"
   return $rc
 }
 
@@ -2184,7 +2263,10 @@ probar_clave_dni_cpu(){
     info "Reanudando desde el índice $desde"
   fi
   info "DNI contra $(basename -- "$ruta"): formato $fmt · espacio 100 000 000 candidatos · límite $CERT_MAX_INTENTOS intentos"
-  gen_dni "$desde" 100000000 "$f" | bucle_cert "$tipo" "$ruta" "$desde"
+  # OJO: con `gen_dni | bucle_cert` el CERT_REANUDA se escribiría en el
+  # subshell de la tubería y el hint final no lo vería; sustitución de
+  # procesos para que bucle_cert corra en el shell principal.
+  bucle_cert "$tipo" "$ruta" "$desde" < <(gen_dni "$desde" 100000000 "$f")
   rc=$?
   [ "$rc" != 0 ] && hint_reanudar "--modo brute-cpu --ruta '$ruta' --dni-formato $fmt"
   return $rc
@@ -2315,7 +2397,7 @@ PY
   _mata_familia "$pid_c"
   wait "$pid_g" 2>/dev/null; wait "$pid_c" 2>/dev/null
   set +m
-  trap - INT
+  trap 'INT=1' INT
   if [ "$_hib_int" = 1 ]; then
     local uv j2
     if [ -s "$gpu_d/resume" ]; then
@@ -2904,7 +2986,7 @@ parsear(){
         [ $# -ge 2 ] && [[ "$2" != --* ]] || { err "falta valor para $1"; exit 2; }
         [[ "$2" =~ ^[0-9]+$ ]] || { err "--tiempo debe ser un entero"; exit 2; }
         TIEMPO_ARG=$2; shift 2;;
-      --tipo|--nivel|--motor|--tool|--formato|--max-min|--wl|--externo-cmd|--rainbow-dir|--cpu|--carga)
+      --tipo|--nivel|--motor|--tool|--formato|--max-min|--wl|--externo-cmd|--rainbow-dir|--cpu|--carga|--desde-trabajo)
         [ $# -ge 2 ] && [[ "$2" != --* ]] || { err "falta valor para $1"; exit 2; }
         case "$1" in
           --tipo) TIPO_ARG=$2;; --nivel) NIVEL=$2;;
@@ -2914,6 +2996,7 @@ parsear(){
           --externo-cmd) EXT_CMD=$2;; --rainbow-dir) RC_TAB=$2;;
           --cpu) CPU_LIMIT=$2;;
           --carga) CARGA=$2;;
+          --desde-trabajo) DESDE_TRABAJO=$2;;
         esac
         shift 2;;
       --dry-run) DRY=1; shift;;
@@ -3014,12 +3097,13 @@ cert_crack_cli(){
   # CLI del bloque certificados (opción 8 del menú) para poder reanudar y
   # automatizar: --modo dictionary|brute-cpu|brute-gpu|brute-both, con
   # --wl (diccionario), --dni-formato (espacio DNI) o --juego/--longitud.
-  local ruta= modo= wl= ultima= dnifmt= juego= long= seco=0
+  local ruta= modo= wl= ultima= dnifmt= juego= long= motor= seco=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --ruta) [ $# -ge 2 ] || { err 'falta valor para --ruta'; return 2; }; ruta=$2; shift 2;;
       --modo) [ $# -ge 2 ] || { err 'falta valor para --modo'; return 2; }; modo=$2; shift 2;;
       --wl|--word-list|--wordlist) [ $# -ge 2 ] || { err 'falta valor para --wl'; return 2; }; wl=$2; shift 2;;
+      --motor) [ $# -ge 2 ] || { err 'falta valor para --motor'; return 2; }; motor=$2; shift 2;;
       --ultima-palabra) [ $# -ge 2 ] || { err 'falta valor para --ultima-palabra'; return 2; }; ultima=$2; shift 2;;
       --dni-formato) [ $# -ge 2 ] || { err 'falta valor para --dni-formato'; return 2; }; dnifmt=$2; shift 2;;
       --juego) [ $# -ge 2 ] || { err 'falta valor para --juego'; return 2; }; juego=$2; shift 2;;
@@ -3046,7 +3130,8 @@ cert_crack_cli(){
         echo "Plan: diccionario $wl contra $ruta (detectado: $tipo, límite $CERT_MAX_INTENTOS)"
         return 0
       fi
-      probar_clave_diccionario "$tipo" "$ruta" "$wl" "$ultima";;
+      case "$motor" in cpu|gpu) ;; "") ;; *) err '--motor: cpu|gpu'; return 2;; esac
+      probar_clave_diccionario "$tipo" "$ruta" "$wl" "$ultima" "$motor";;
     brute-cpu|brute-gpu|brute-both)
       if [ -z "$dnifmt" ]; then
         cs=$(_juego_a_cs "$juego") || { err 'falta --juego (1-8) o --dni-formato'; return 2; }
@@ -3335,6 +3420,22 @@ ejecutar_archivo(){
     done
   fi
 
+  if [ -n "$DESDE_TRABAJO" ]; then
+    local j nom mot cand idx=0 omitidos=0
+    for j in "${JOBS[@]}"; do
+      IFS='|' read -r nom mot cand <<<"$j"
+      [ "$nom" = "$DESDE_TRABAJO" ] && break
+      JOB_SKIP[$idx]=1
+      idx=$((idx+1))
+      omitidos=$((omitidos+1))
+    done
+    if [ "$idx" -eq "${#JOBS[@]}" ]; then
+      err "--desde-trabajo: ningún trabajo del plan se llama $DESDE_TRABAJO"
+      exit 2
+    fi
+    info "reanudando desde $DESDE_TRABAJO ($omitidos trabajos ya omitidos)"
+  fi
+
   mostrar_plan
   local activos=0 idx
   for idx in "${!JOBS[@]}"; do
@@ -3347,6 +3448,24 @@ ejecutar_archivo(){
   if ejecutar && [ -s "$PASSFILE" ]; then
     resumen_final
     exit $?
+  fi
+  if [ "$INT" -eq 1 ] && [ -n "$FASE_INTERRUMPIDA" ]; then
+    # el equivalente reconstruye el plan: mismos niveles, motor y wordlists
+    local -a c=("$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")" --tipo "$TIPO_ARG"
+                --motor "$MOTOR" --nivel "$NIVEL_DE-$NIVEL_HA")
+    [ "$MAXMIN" -gt 0 ] && c+=(--max-min "$MAXMIN")
+    local w
+    for w in "${WL_CUSTOM[@]}"; do c+=(--wl "$w"); done
+    c+=(--desde-trabajo "$FASE_INTERRUMPIDA" "$RUTA")
+    printf '\n[i] Continúa la búsqueda con:'
+    local a
+    for a in "${c[@]}"; do
+      case "$a" in
+        *[!A-Za-z0-9._/:=@%+-]*) printf ' %q' "$a";;
+        *) printf ' %s' "$a";;
+      esac
+    done
+    printf '\n'
   fi
   resumen_final
   exit $?
