@@ -1015,13 +1015,18 @@ vez (`~/.cache/kit-auditoria-claves/pkcs12_bf`); `AUDITOR_GPU_CRACK` fuerza
 una ruta alternativa. Entiende también el **BER de longitud indefinida** de
 los exportadores por streaming (NSS/Firefox, openssl antiguos — los .p12 de
 la FNMT, por ejemplo), reconstruyendo el contenido troceado antes de calcular
-el MAC.
+el MAC. Desde v1.24.0 el índice global de candidatos es de **192 bits**: ya
+no hay tope de «desborda 64 bits» — juego 8 con longitud 24 (~1.7·10⁴⁷
+candidatos) arranca sin queja (aunque a 760k c/s cualquier espacio >2⁶⁴ son
+siglos de GPU: el límite práctico sigue siendo el tiempo, no los bits).
 
 **CPU+GPU (v1.21.0, opción 5, sólo PKCS#12):** particiona el espacio de
 candidatos por rangos de índice — GPU `[1..84 %]`, CPU `[84 %..100 %]` (el
 ratio sale de los rendimientos por separado; el orden de candidatos es el
 mismo en ambos motores, así que los índices globales son comparables y no se
-prueba nada dos veces). El primero que halla mata al otro. Antes de partir,
+prueba nada dos veces). El primero que halla mata al otro (los dos motores se
+lanzan con grupo de procesos propio y se mata el grupo entero: generador,
+driver y workers, sin órfanos). Antes de partir,
 una **criba previa** (`--comprobar`) descarta ficheros que la GPU no puede
 verificar (PBMAC1, sin MAC, digests exóticos): en ese caso la CPU recorre el
 espacio **completo**, no solo su parte. **Ojo con las

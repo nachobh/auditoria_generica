@@ -33,6 +33,102 @@
 #define BLOCKS 512
 #define BATCH 262144ULL
 
+/* ------------------------------------------------------------------ */
+/* u192: indice global sin signo de 192 bits (3 limbs little-endian). */
+/* Suficiente para el peor espacio del kit: 94^24 ≈ 1.7e47 < 2^192.   */
+/* ------------------------------------------------------------------ */
+typedef struct { uint64_t v[3]; } u192;
+
+__host__ __device__ static inline int u192_is_zero(u192 a) {
+    return !(a.v[0] | a.v[1] | a.v[2]);
+}
+__host__ __device__ static inline int u192_lt(u192 a, u192 b) {
+    for (int i = 2; i >= 0; i--)
+        if (a.v[i] != b.v[i]) return a.v[i] < b.v[i];
+    return 0;
+}
+__host__ __device__ static inline u192 u192_sub(u192 a, u192 b) {
+    u192 r; uint64_t borrow = 0;
+    for (int i = 0; i < 3; i++) {
+        uint64_t x = a.v[i] - b.v[i];
+        uint64_t b1 = a.v[i] < b.v[i];
+        uint64_t y = x - borrow;
+        uint64_t b2 = x < borrow;
+        r.v[i] = y; borrow = b1 | b2;
+    }
+    return r;
+}
+__host__ __device__ static inline u192 u192_add(u192 a, u192 b) {
+    u192 r; uint64_t carry = 0;
+    for (int i = 0; i < 3; i++) {
+        uint64_t s = a.v[i] + carry;
+        carry = (s < a.v[i]) ? 1 : 0;
+        uint64_t t = s + b.v[i];
+        carry += (t < s) ? 1 : 0;
+        r.v[i] = t;
+    }
+    return r;
+}
+__host__ __device__ static inline u192 u192_add_u64(u192 a, uint64_t b) {
+    u192 r = a; uint64_t carry = b;
+    for (int i = 0; i < 3; i++) {
+        uint64_t s = r.v[i] + carry;
+        carry = (s < r.v[i]) ? 1 : 0;
+        r.v[i] = s;
+        if (!carry) break;
+    }
+    return r;
+}
+/* division por divisor pequeno (<= 2^16): cociente in-place, devuelve resto.
+ * via limbs u32 para no depender de __udivti3 en device (rem < d siempre). */
+__host__ __device__ static inline uint32_t u192_div_small(u192 *a, uint32_t d) {
+    const uint32_t *w = (const uint32_t *)a;
+    uint32_t q[6]; uint64_t rem = 0;
+    for (int i = 5; i >= 0; i--) {
+        uint64_t cur = (rem << 32) | w[i];
+        q[i] = (uint32_t)(cur / d);
+        rem = cur % d;
+    }
+    uint64_t *o = (uint64_t *)a;
+    for (int i = 0; i < 3; i++) o[i] = ((uint64_t)q[2 * i + 1] << 32) | q[2 * i];
+    return (uint32_t)rem;
+}
+
+/* solo host */
+static int u192_mul_small_ovf(u192 *a, uint32_t m) { /* 1 = desborda */
+    uint32_t *w = (uint32_t *)a; uint64_t carry = 0;
+    for (int i = 0; i < 6; i++) {
+        uint64_t cur = (uint64_t)w[i] * m + carry;
+        w[i] = (uint32_t)cur; carry = cur >> 32;
+    }
+    return carry != 0;
+}
+static int parse_u192(const char *s, u192 *out) { /* decimal -> u192; 0 ok */
+    u192 r; r.v[0] = r.v[1] = r.v[2] = 0;
+    if (!*s) return -1;
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9') return -1;
+        if (u192_mul_small_ovf(&r, 10)) return -1;
+        uint64_t d = (uint64_t)(*s - '0');
+        uint64_t s0 = r.v[0] + d;
+        uint64_t carry = (s0 < r.v[0]) ? 1 : 0;
+        r.v[0] = s0;
+        if (carry) { r.v[1]++; if (!r.v[1]) { r.v[2]++; if (!r.v[2]) return -1; } }
+    }
+    *out = r; return 0;
+}
+static void u192_dec(u192 a, char *buf) { /* u192 -> decimal */
+    char tmp[64]; int n = 0;
+    if (u192_is_zero(a)) { buf[0] = '0'; buf[1] = 0; return; }
+    while (!u192_is_zero(a)) tmp[n++] = (char)('0' + u192_div_small(&a, 10));
+    for (int i = 0; i < n; i++) buf[i] = tmp[n - 1 - i];
+    buf[n] = 0;
+}
+static double u192_to_double(u192 a) {
+    return (double)a.v[0] + (double)a.v[1] * 1.8446744073709552e19
+                       + (double)a.v[2] * 3.402823669209385e38;
+}
+
 /* ---------- SHA-256 / SHA-1 a nivel de dispositivo ---------- */
 
 /* static const: legible desde host (cv0) y desde device */
@@ -211,29 +307,47 @@ __device__ int hmac_mac(const uint32_t* A, const uint8_t* msg, uint32_t mLen,
 extern "C" __global__ void __launch_bounds__(THREADS) bf_kernel(
     const uint32_t* cv0, uint32_t iters, int is256,
     const uint8_t* macdata, uint32_t mdLen, const uint32_t* expected,
-    const char* cs, int csLen, const unsigned long long* cnt, int maxLen,
-    unsigned long long start, unsigned long long end,
-    int* found, unsigned long long* found_idx)
+    const char* cs, int csLen, const uint64_t* cnt3, int maxLen,
+    uint64_t s0, uint64_t s1, uint64_t s2, unsigned long long batch,
+    int* found, uint64_t* found_idx)
 {
+    u192 base; base.v[0] = s0; base.v[1] = s1; base.v[2] = s2;
     unsigned long long stride = (unsigned long long)gridDim.x * blockDim.x;
-    unsigned long long i = start + (unsigned long long)blockIdx.x * blockDim.x
-                                 + threadIdx.x;
-    for (; i < end; i += stride) {
+    for (unsigned long long t = (unsigned long long)blockIdx.x * blockDim.x
+                                + threadIdx.x; t < batch; t += stride) {
         if (*found) return;
         /* idx -> (longitud, digitos): mismo orden que itertools.product */
-        unsigned long long x = i;
+        u192 g = u192_add_u64(base, t);
+        u192 x = g;
         int len = 0;
-        while (len < maxLen && x >= cnt[len]) { x -= cnt[len]; len++; }
-        if (len >= maxLen) return;
+        for (;;) {
+            if (len >= maxLen) return;
+            u192 c; c.v[0] = cnt3[3 * len]; c.v[1] = cnt3[3 * len + 1];
+            c.v[2] = cnt3[3 * len + 2];
+            if (u192_lt(x, c)) break;
+            x = u192_sub(x, c); len++;
+        }
         len++;
         /* digitos empaquetados en 3 uint64 (hasta 24 chars), caracter j */
         uint64_t d0 = 0, d1 = 0, d2 = 0;
-        for (int j = len - 1; j >= 0; j--) {
-            uint8_t c = (uint8_t)cs[x % (unsigned)csLen];
-            x /= (unsigned)csLen;
-            if (j < 8)       d0 |= (uint64_t)c << (8 * j);
-            else if (j < 16) d1 |= (uint64_t)c << (8 * (j - 8));
-            else             d2 |= (uint64_t)c << (8 * (j - 16));
+        if (!(x.v[1] | x.v[2])) {
+            /* ruta rapida: indice de longitud cabe en 64 bits (lo normal) */
+            uint64_t xx = x.v[0];
+            for (int j = len - 1; j >= 0; j--) {
+                uint8_t c = (uint8_t)cs[xx % (unsigned)csLen];
+                xx /= (unsigned)csLen;
+                if (j < 8)       d0 |= (uint64_t)c << (8 * j);
+                else if (j < 16) d1 |= (uint64_t)c << (8 * (j - 8));
+                else             d2 |= (uint64_t)c << (8 * (j - 16));
+            }
+        } else {
+            for (int j = len - 1; j >= 0; j--) {
+                uint32_t r = u192_div_small(&x, (uint32_t)csLen);
+                uint8_t c = (uint8_t)cs[r];
+                if (j < 8)       d0 |= (uint64_t)c << (8 * j);
+                else if (j < 16) d1 |= (uint64_t)c << (8 * (j - 8));
+                else             d2 |= (uint64_t)c << (8 * (j - 16));
+            }
         }
         /* P' = BMPString(candidato) repetido ciclicamente, 16 palabras */
         int plen = 2 * len + 2;
@@ -256,7 +370,10 @@ extern "C" __global__ void __launch_bounds__(THREADS) bf_kernel(
         uint32_t A[8];
         kdf_mac(cv0, P, iters, is256, A);
         if (hmac_mac(A, macdata, mdLen, is256, expected)) {
-            if (atomicExch(found, 1) == 0) *found_idx = i;
+            if (atomicExch(found, 1) == 0) {
+                found_idx[0] = g.v[0]; found_idx[1] = g.v[1];
+                found_idx[2] = g.v[2];
+            }
             return;
         }
     }
@@ -447,13 +564,21 @@ static int parse_p12(uint8_t* der, size_t fsz, struct P12Info* o) {
 int main(int argc, char** argv) {
     const char* ruta = NULL; const char* cs = NULL;
     int longitud = 0, comprobar = 0;
-    unsigned long long maxn = 0, desde = 0;
+    u192 maxn, desde;
+    maxn.v[0] = maxn.v[1] = maxn.v[2] = 0;
+    desde = maxn;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--ruta") && i + 1 < argc) ruta = argv[++i];
         else if (!strcmp(argv[i], "--cs") && i + 1 < argc) cs = argv[++i];
         else if (!strcmp(argv[i], "--longitud") && i + 1 < argc) longitud = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--max") && i + 1 < argc) maxn = strtoull(argv[++i], NULL, 10);
-        else if (!strcmp(argv[i], "--desde") && i + 1 < argc) desde = strtoull(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "--max") && i + 1 < argc) {
+            if (parse_u192(argv[++i], &maxn)) {
+                fprintf(stderr, "[-] --max no es un decimal valido\n"); return 2; }
+        }
+        else if (!strcmp(argv[i], "--desde") && i + 1 < argc) {
+            if (parse_u192(argv[++i], &desde)) {
+                fprintf(stderr, "[-] --desde no es un decimal valido\n"); return 2; }
+        }
         else if (!strcmp(argv[i], "--comprobar")) comprobar = 1;
         else { fprintf(stderr, "uso: pkcs12_bf --ruta F [--cs CHARS --longitud N [--max M] [--desde I] | --comprobar]\n"); return 2; }
     }
@@ -507,75 +632,88 @@ int main(int argc, char** argv) {
         for (int j = 0; j < uw; j++) exph[j] = be32(mac + 4 * j);
     }
 
-    /* espacio de busqueda por longitud; con --max dado, la saturacion de
-     * cnt/total en ~0ull es inofensiva: ningun indice del rango la alcanza
-     * y el bucle de decodificacion para antes. */
-    unsigned long long cnt[MAXPW];
-    unsigned long long total = 0;
-    unsigned long long acc = 1;
+    /* espacio de busqueda por longitud, en u192: el peor caso del kit
+     * (94 simbolos, longitud 24, ~1.7e47) cabe de sobra en 192 bits. */
+    u192 cnt[MAXPW];
+    u192 total; total.v[0] = total.v[1] = total.v[2] = 0;
+    u192 acc = total; acc.v[0] = 1;
     for (int l = 1; l <= longitud; l++) {
-        if (acc > (~0ull / (unsigned long long)csLen)) {
-            if (!maxn) {
-                /* mayor longitud cuya suma csLen^1..csLen^L cabe en 64 bits */
-                int lmax = 0;
-                unsigned long long t = 0, a = 1;
-                for (int k = 1; k <= MAXPW; k++) {
-                    if (a > ~0ull / (unsigned long long)csLen) break;
-                    a *= (unsigned long long)csLen;
-                    if (t > ~0ull - a) break;
-                    t += a; lmax = k;
-                }
-                fprintf(stderr, "[-] espacio de busqueda desborda 64 bits "
-                                "(la GPU indexa candidatos en 64 bits); reduce "
-                                "la longitud (maximo %d para este juego)\n", lmax);
-                return 2;
+        if (u192_mul_small_ovf(&acc, (uint32_t)csLen)) {
+            /* inalcanzable con MAXPW=24; guarda por si sube */
+            int lmax = 0;
+            u192 tt = total, aa;
+            aa.v[0] = 1; aa.v[1] = aa.v[2] = 0;
+            u192 ones; ones.v[0] = ones.v[1] = ones.v[2] = ~0ull;
+            for (int k = 1; k <= MAXPW; k++) {
+                u192 nx = aa;
+                if (u192_mul_small_ovf(&nx, (uint32_t)csLen)) break;
+                u192 inv = u192_sub(ones, tt);
+                if (u192_lt(inv, nx)) break;
+                tt = u192_add(tt, nx); aa = nx; lmax = k;
             }
-            acc = ~0ull;
-        } else acc *= (unsigned long long)csLen;
+            fprintf(stderr, "[-] espacio de busqueda desborda 192 bits; "
+                            "reduce la longitud (maximo %d para este juego)\n", lmax);
+            return 2;
+        }
         cnt[l - 1] = acc;
-        if (total > ~0ull - acc) total = ~0ull;
-        else total += acc;
+        total = u192_add(total, acc);
     }
-    if (maxn && maxn < total) total = maxn;
-    if (desde >= total) {
-        fprintf(stderr, "[!] Rango vacio: --desde %llu >= total %llu\n", desde, total);
+    if (!u192_is_zero(maxn) && u192_lt(maxn, total)) total = maxn;
+    if (!u192_lt(desde, total)) {
+        char b1[64], b2[64];
+        u192_dec(desde, b1); u192_dec(total, b2);
+        fprintf(stderr, "[!] Rango vacio: --desde %s >= total %s\n", b1, b2);
         return 1;
     }
-    fprintf(stderr, "[i] Espacio de busqueda: %.3g candidatos (GPU, %s, %u iteraciones)%s\n",
-            (double)(total - desde), is256 ? "SHA-256" : "SHA-1", (unsigned)iters,
-            desde ? " — rango por indice" : "");
+    {
+        char b1[64];
+        u192_dec(desde, b1);
+        fprintf(stderr, "[i] Espacio de busqueda: %.3g candidatos (GPU, %s, %u iteraciones)%s\n",
+                u192_to_double(u192_sub(total, desde)), is256 ? "SHA-256" : "SHA-1",
+                (unsigned)iters,
+                !u192_is_zero(desde) ? " — rango por indice" : "");
+        (void)b1;
+    }
 
     uint32_t *d_cv0, *d_exp; uint8_t* d_macdata; char* d_cs;
-    unsigned long long* d_cnt; int* d_found; unsigned long long* d_idx;
+    uint64_t* d_cnt; int* d_found; uint64_t* d_idx;
     hipError_t err;
     int herr = 0;
     herr |= (int)hipMalloc((void**)&d_cv0, 32);
     herr |= (int)hipMalloc((void**)&d_exp, 32);
     herr |= (int)hipMalloc((void**)&d_macdata, mdLen);
     herr |= (int)hipMalloc((void**)&d_cs, (size_t)csLen);
-    herr |= (int)hipMalloc((void**)&d_cnt, sizeof(unsigned long long) * (size_t)longitud);
+    herr |= (int)hipMalloc((void**)&d_cnt, sizeof(uint64_t) * 3 * (size_t)longitud);
     herr |= (int)hipMalloc((void**)&d_found, sizeof(int));
-    herr |= (int)hipMalloc((void**)&d_idx, sizeof(unsigned long long));
+    herr |= (int)hipMalloc((void**)&d_idx, sizeof(uint64_t) * 3);
     if (herr != 0) {
         fprintf(stderr, "[-] GPU no disponible (err=%d); usa la fuerza bruta de CPU\n",
                 herr);
         return 2;
     }
+    uint64_t hcnt[3 * MAXPW];
+    for (int l = 0; l < longitud; l++) {
+        hcnt[3 * l] = cnt[l].v[0]; hcnt[3 * l + 1] = cnt[l].v[1];
+        hcnt[3 * l + 2] = cnt[l].v[2];
+    }
     (void)hipMemcpy(d_cv0, cv0h, 32, hipMemcpyHostToDevice);
     (void)hipMemcpy(d_exp, exph, 32, hipMemcpyHostToDevice);
     (void)hipMemcpy(d_macdata, macdata, mdLen, hipMemcpyHostToDevice);
     (void)hipMemcpy(d_cs, cs, (size_t)csLen, hipMemcpyHostToDevice);
-    (void)hipMemcpy(d_cnt, cnt, sizeof(unsigned long long) * (size_t)longitud,
+    (void)hipMemcpy(d_cnt, hcnt, sizeof(uint64_t) * 3 * (size_t)longitud,
               hipMemcpyHostToDevice);
 
-    unsigned long long done = desde, visto = desde;
-    while (done < total) {
-        unsigned long long batch = total - done < BATCH ? total - done : BATCH;
+    u192 done = desde, visto = desde;
+    u192 bmax; bmax.v[0] = BATCH; bmax.v[1] = bmax.v[2] = 0;
+    while (u192_lt(done, total)) {
+        u192 rest = u192_sub(total, done);
+        unsigned long long batch = u192_lt(rest, bmax) ? rest.v[0] : BATCH;
         (void)hipMemset(d_found, 0, sizeof(int));
         bf_kernel<<<BLOCKS, THREADS>>>(d_cv0, (uint32_t)iters, is256,
                                        d_macdata, (uint32_t)mdLen, d_exp,
-                                       d_cs, csLen, d_cnt, longitud, done,
-                                       done + batch, d_found, d_idx);
+                                       d_cs, csLen, d_cnt, longitud,
+                                       done.v[0], done.v[1], done.v[2], batch,
+                                       d_found, d_idx);
         err = hipDeviceSynchronize();
         if (err != hipSuccess) {
             fprintf(stderr, "[-] fallo en GPU (%s); usa la fuerza bruta de CPU\n",
@@ -585,26 +723,36 @@ int main(int argc, char** argv) {
         int found = 0;
         (void)hipMemcpy(&found, d_found, sizeof(int), hipMemcpyDeviceToHost);
         if (found) {
-            unsigned long long idx = 0;
-            (void)hipMemcpy(&idx, d_idx, sizeof(unsigned long long), hipMemcpyDeviceToHost);
-            unsigned long long x = idx;
+            uint64_t idx3[3] = {0, 0, 0};
+            (void)hipMemcpy(idx3, d_idx, sizeof(uint64_t) * 3, hipMemcpyDeviceToHost);
+            u192 idx; idx.v[0] = idx3[0]; idx.v[1] = idx3[1]; idx.v[2] = idx3[2];
+            u192 x = idx;
             int l = 0;
-            while (l < longitud && x >= cnt[l]) { x -= cnt[l]; l++; }
+            while (l < longitud && !u192_lt(x, cnt[l])) { x = u192_sub(x, cnt[l]); l++; }
             int len = l + 1;
             char pw[MAXPW + 1];
-            for (int j = len - 1; j >= 0; j--) { pw[j] = cs[x % (unsigned)csLen]; x /= (unsigned)csLen; }
+            for (int j = len - 1; j >= 0; j--)
+                pw[j] = cs[u192_div_small(&x, (uint32_t)csLen)];
             pw[len] = 0;
-            fprintf(stderr, "[+] Contraseña hallada al candidato %llu: %s\n",
-                    idx + 1, pw);
+            char b1[64];
+            u192_dec(u192_add_u64(idx, 1), b1);
+            fprintf(stderr, "[+] Contraseña hallada al candidato %s: %s\n", b1, pw);
             printf("%s\n", pw);
             return 0;
         }
-        done += batch;
-        if (done - visto >= 10000000ull) {
+        done = u192_add_u64(done, batch);
+        u192 delta = u192_sub(done, visto);
+        if (!(delta.v[1] | delta.v[2]) && delta.v[0] >= 10000000ull) {
             visto = done;
-            fprintf(stderr, "  %llu candidatos probados…\n", done);
+            char b1[64];
+            u192_dec(done, b1);
+            fprintf(stderr, "  %s candidatos probados…\n", b1);
         }
     }
-    fprintf(stderr, "[!] Ninguna de las %llu contraseñas probadas coincide\n", done - desde);
+    {
+        char b1[64];
+        u192_dec(u192_sub(done, desde), b1);
+        fprintf(stderr, "[!] Ninguna de las %s contraseñas probadas coincide\n", b1);
+    }
     return 1;
 }

@@ -460,6 +460,70 @@ class GpuTests(unittest.TestCase):
         self.assertEqual(r.stdout.strip(), "42")
         self.assertIn("candidato 53", r.stderr)
 
+    CS94 = ('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+            '0123456789 !"#$%&()*+,-./:;<=>?@[]^_{}~')
+
+    def test_gpu_espacio_sobre_64_bits(self):
+        # 94 simbolos / longitud 24 (~1.7e47): antes reventaba con
+        # «desborda 64 bits»; el indice global es u192 desde v1.24
+        r = self._lanza(self.d / "t42.p12", self.CS94, 24, maxn=50)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("Ninguna de las 50", r.stderr)
+        # y los decimales gigantes de --desde se parsean e imprimen crudos
+        r = self._lanza(self.d / "t42.p12", self.CS94, 24, desde=2 ** 192 - 1)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("Rango vacio", r.stderr)
+        self.assertIn(str(2 ** 192 - 1), r.stderr)
+
+    def test_gpu_halla_indice_sobre_64_bits(self):
+        # candidato en el indice ~(csN-1)*csN^23, muy mas alla de 2^64
+        csN = len(self.CS94)
+        pw = self.CS94[-1] + "A" * 22 + "B"
+        assert sh(["openssl", "pkcs12", "-export", "-inkey", str(self.d / "k.pem"),
+                   "-in", str(self.d / "c.pem"), "-out", str(self.d / "t_big.p12"),
+                   "-passout", ("pass:" + pw).encode()]).returncode == 0
+        rank = (csN - 1) * csN ** 23 + 1
+        idx = sum(csN ** l for l in range(1, 24)) + rank  # indice 0-based
+        r = self._lanza(self.d / "t_big.p12", self.CS94, 24,
+                        maxn=idx + 1, desde=idx)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), pw)
+        self.assertIn(f"candidato {idx + 1}", r.stderr)
+
+    def test_driver_cpu_desde_gigante(self):
+        # el driver CPU debe reportar el MISMO indice gigante que la GPU
+        csN = len(self.CS94)
+        pw = self.CS94[-1] + "A" * 22 + "B"
+        if not (self.d / "t_big.p12").exists():
+            assert sh(["openssl", "pkcs12", "-export", "-inkey", str(self.d / "k.pem"),
+                       "-in", str(self.d / "c.pem"), "-out", str(self.d / "t_big.p12"),
+                       "-passout", ("pass:" + pw).encode()]).returncode == 0
+        rank = (csN - 1) * csN ** 23 + 1
+        idx = sum(csN ** l for l in range(1, 24)) + rank
+        driver = Path(__file__).with_name("cert_bucle.py")
+        p = subprocess.run(["python3", str(driver), "--tipo", "pkcs12",
+                            "--ruta", str(self.d / "t_big.p12"), "--par", "4",
+                            "--desde", str(idx)],
+                           input=pw + "\n", capture_output=True, text=True,
+                           timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"hallada al candidato {idx + 1}", p.stderr)
+
+    def test_menu_hibrido_total_sobre_64_bits(self):
+        # digitos/21: total 1.1e20 > 2^64; «42» (candidato 53) cae en el
+        # rango GPU y la CPU arranca en un indice de 20 digitos
+        with tempfile.TemporaryDirectory() as estado:
+            self.proceso = menu(
+                f"1\n8\n1\n{self.d / 't42.p12'}\n5\n1\n21\n",
+                env={"XDG_STATE_HOME": estado, "AUDITOR_GPU_CRACK": self.bin,
+                     "AUDITOR_CERT_MAX": "0"})
+        salida = self.proceso.stdout + self.proceso.stderr
+        self.assertEqual(self.proceso.returncode, 0, self.proceso.stderr)
+        total = sum(10 ** l for l in range(1, 22))
+        x = total * 84 // 100
+        self.assertIn(f"partición: GPU candidatos 1..{x}", salida)
+        self.assertIn("Contraseña hallada al candidato 53: 42", salida)
+
     def test_gpu_halla_sha1_legacy(self):
         if not self.legacy:
             self.skipTest("openssl sin provider legacy")

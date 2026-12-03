@@ -3,6 +3,31 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.24.0] - 2026-12-03
+### Añadido
+- **Espacios de búsqueda de hasta 192 bits en la ruta GPU**: el índice
+  global de candidatos pasa de 64 a 192 bits (`u192`), así que la opción 4
+  ya no rechaza «desborda 64 bits» al juego 8 con longitud 24 (94²⁴ ≈
+  1.7·10⁴⁷ candidatos, y el peor caso del kit cabe de sobra). `--max` y
+  `--desde` aceptan decimales gigantes; el kernel mantiene la ruta rápida
+  de 64 bits para las longitudes realistas (el coste u192 solo se paga en
+  índices >2⁶⁴, y la decodificación es por limbs u32 sin depender de
+  `__udivti3` en device). El orden de candidatos y los índices globales
+  siguen coincidiendo con el driver CPU (verificado cruzado: GPU y
+  `cert_bucle --desde` reportan el mismo índice gigante).
+### Arreglado
+- **El modo híbrido colgaba para siempre con espacios >2⁶⁴**: al partir,
+  el rango CPU era inagotable y, cuando la GPU hallaba, `kill` mataba
+  `cert_bucle` pero dejaba al generador bloqueado escribiendo en la tubería
+  llena — el `wait` final no volvía nunca. Con espacios pequeños el bug no
+  se veía porque el CPU se acababa solo. Ahora los dos motores se lanzan
+  con `set -m` (grupo de procesos propio) y se mata el grupo entero
+  (generador, cert_bucle y workers: adiós también a los órfanos que se
+  comían la máquina tras un timeout).
+- El reparto del híbrido ya no topa la parte GPU en 2⁶³ (el binario
+  aguanta 192 bits) y el aviso de partición imprime índices gigantes
+  correctos (bash calculaba `$((x+1))` con aritmética de 64 bits).
+
 ## [1.23.3] - 2026-12-02
 ### Cambiado
 - El aviso «espacio de busqueda desborda 64 bits» del motor GPU dice ahora
