@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.24.0"
+VERSION="1.26.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -134,6 +134,7 @@ alias_modo(){
     estatico) printf 'php-static';;
     owasp) printf 'web-owasp';;
     ssh) printf 'ssh-brute';;
+    dni) printf 'dni-utils';;
     ftp) printf 'ftp-brute';;
     cred) printf 'cred-scan';;
     captura) printf 'captura-wifi';;
@@ -144,7 +145,7 @@ alias_modo(){
 es_modo_extra(){
   case "$(alias_modo "$1")" in
     web-login|web-sqli|web-basic|zip-conocido|pdf-permisos|wifi-wps-pin|wifi-pmkid|wifi-deauth|wifi-wps-scan|wifi-monitor|wifi-reset|wifi-mac|live-scan|wifi-escanear|wifi-wpsplinter|wpsplinter-probar|firmware-yara|wifi-wep|wifi-wpa3|wifi-evil-twin|wifi-evil-capture|wifi-enterprise|wifi-krack|wps-pins|ble-recon|sdr-check|php-audit|php-checklist|php-cve|php-static|web-owasp|node2shell|litellm-check|java-audit|sshole|mitm-arp|ssh-brute|ftp-brute|cred-scan|wasm) return 0;;
-    captura-wifi|captura-wps|reaver-largo|mascara-larga|variantes|demo|test) return 0;;
+    captura-wifi|captura-wps|reaver-largo|mascara-larga|variantes|demo|test|cert-crack|dni-utils) return 0;;
     *) return 1;;
   esac
 }
@@ -156,6 +157,15 @@ auditor_generico.sh — auditoría guiada de contraseñas (de lo simple a lo com
 Uso: auditor_generico.sh [opciones] [fichero]
 
 Tipos (--tipo):
+  cert-crack  certificados/claves cifradas por CLI: --ruta F
+              --modo dictionary|brute-cpu|brute-gpu|brute-both
+              (--wl ruta|all para diccionario; --dni-formato
+              mayus|min|guion-mayus|guion-min para el espacio DNI;
+              --juego 1-8 --longitud N para fuerza bruta genérica;
+              --ultima-palabra X reanuda tras la última probada)
+  dni-utils   utilidades DNI por CLI: --modo comprobar --dni 12345678Z
+              (acepta 12345678Z/-Z/z/-z) o --modo aleatorio
+              [--cantidad N]; alias corto: --modo dni
   archivo  fichero cifrado (rar/zip/7z/pdf/keepass, autodetecta)
   office   doc/xls/ppt y variantes office (docx/xlsx/pptx/odt...)
   wifi     captura .cap/.pcap/.hccapx o hash .22000
@@ -1729,14 +1739,163 @@ cert_verificar(){
   esac
 }
 
+hint_reanudar(){
+  # imprime el comando de continuación usando el punto que dejó el motor
+  # (CERT_REANUDA lo rellena bucle_cert / los lanzadores GPU)
+  [ -n "${CERT_REANUDA:-}" ] || return 0
+  info "Continúa la búsqueda con: AUDITOR_CERT_MAX=$CERT_MAX_INTENTOS $SCRIPT_DIR/auditor_generico.sh --tipo cert-crack $1 --ultima-palabra '$CERT_REANUDA'"
+}
+
+_decode_idx_bf(){
+  # cs longitud candidato -> índice global 1-based (inverso del orden de
+  # itertools.product); sale 1 si la palabra no pertenece al espacio
+  python3 - "$1" "$2" "$3" <<'PY'
+import sys
+cs, n, w = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+idx = 0
+for l in range(1, n + 1):
+    if len(w) == l:
+        val = 0
+        for ch in w:
+            j = cs.find(ch)
+            if j < 0:
+                sys.exit(1)
+            val = val * len(cs) + j
+        print(idx + val + 1)
+        sys.exit(0)
+    idx += len(cs) ** l
+sys.exit(1)
+PY
+}
+
+_juego_a_cs(){
+  case "${1:-}" in
+    1) printf '0123456789';;
+    2) printf 'abcdefghijklmnopqrstuvwxyz';;
+    3) printf 'abcdefghijklmnopqrstuvwxyz0123456789';;
+    4) printf 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';;
+    5) printf 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';;
+    6) printf 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';;
+    7) printf 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';;
+    8) printf 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 !"#$%&()*+,-./:;<=>?@[]^_{|}~';;
+    *) return 1;;
+  esac
+}
+
+_cs_a_juego(){
+  case "$1" in
+    0123456789) printf '1';;
+    abcdefghijklmnopqrstuvwxyz) printf '2';;
+    abcdefghijklmnopqrstuvwxyz0123456789) printf '3';;
+    ABCDEFGHIJKLMNOPQRSTUVWXYZ) printf '4';;
+    ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789) printf '5';;
+    abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ) printf '6';;
+    abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789) printf '7';;
+    'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 !"#$%&()*+,-./:;<=>?@[]^_{|}~') printf '8';;
+    *) printf '';;
+  esac
+}
+
+_dni_desde(){
+  # --ultima-palabra de un espacio DNI -> índice de reanudación (el del
+  # candidato siguiente al probado; el índice global de un DNI es su número)
+  local dig
+  dig=$(printf '%s' "$1" | tr -cd '0-9')
+  [[ "$dig" =~ ^[0-9]{1,8}$ ]] || return 1
+  printf '%s' "$((10#$dig + 1))"
+}
+
+gen_dni(){
+  # imprime candidatos DNI desde el índice $1 hasta $2 (exclusivo), en el
+  # mismo orden que el kernel GPU (--dni): n -> %08d(n) + guion? + letra(n%23)
+  python3 - "$1" "$2" "$3" <<'PY'
+import os
+import sys
+desde, hasta, fmt = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+LET = "TRWAGMYFPDXBNJZSQVHLCKE"
+
+
+def _emit(s):
+    # el consumidor (cert_bucle) puede morir antes (hallazgo/Ctrl-C):
+    # un BrokenPipe aquí no debe imprimir un traceback
+    try:
+        sys.stdout.write(s)
+    except BrokenPipeError:
+        os._exit(0)
+
+
+buf = []
+for i in range(desde, hasta):
+    L = LET[i % 23]
+    if fmt in (2, 4):
+        L = L.lower()
+    buf.append(f"{i:08d}" + ("-" if fmt >= 3 else "") + L)
+    if len(buf) >= 8192:
+        _emit("\n".join(buf) + "\n"); buf.clear()
+if buf:
+    _emit("\n".join(buf) + "\n")
+PY
+}
+
+_dni_fmt_num(){
+  case "$1" in
+    mayus) printf '1';; min) printf '2';;
+    guion-mayus) printf '3';; guion-min) printf '4';;
+    *) return 1;;
+  esac
+}
+
+_dni_comprobar(){
+  # Verifica la letra oficial (tabla TRWAGMYFPDXBNJZSQVHLCKE sobre n%23) de
+  # los cuatro formatos admitidos: 12345678Z, 12345678-Z, 12345678z,
+  # 12345678-z. Imprime el veredicto; sale 0 válido / 1 letra incorrecta /
+  # 2 formato no reconocido.
+  python3 - "$1" <<'PY'
+import re
+import sys
+v = sys.argv[1].strip()
+m = re.fullmatch(r"(\d{8})-?([A-Za-z])", v)
+if not m:
+    print("formato no reconocido: se espera 12345678Z, 12345678-Z, "
+          "12345678z o 12345678-z")
+    sys.exit(2)
+num, letra = m.group(1), m.group(2).upper()
+ok = "TRWAGMYFPDXBNJZSQVHLCKE"[int(num) % 23]
+if letra == ok:
+    print(f"DNI válido: la letra oficial de {num} es {ok}")
+    sys.exit(0)
+print(f"DNI NO válido: a {num} le corresponde {ok}, no {letra}")
+sys.exit(1)
+PY
+}
+
+_dni_aleatorio(){
+  # $1 DNIs aleatorios (0..99 999 999, ocho dígitos con ceros a la
+  # izquierda + letra oficial); secrets, no random: sin semilla predecible
+  python3 - "${1:-1}" <<'PY'
+import secrets
+import sys
+LET = "TRWAGMYFPDXBNJZSQVHLCKE"
+for _ in range(int(sys.argv[1])):
+    n = secrets.randbelow(10**8)
+    print(f"{n:08d}{LET[n % 23]}")
+PY
+}
+
 bucle_cert(){
   # Delegado a cert_bucle.py: CPU en paralelo (ningún motor tiene kernel GPU
   # para PKCS#12/JKS/OpenSSH/PKCS#7; el cuello es el arranque de proceso).
   # El driver imprime sus mensajes por stderr y devuelve 0 hallada / 1 agotada / 2 error
-  local tipo=$1 ruta=$2 clave rc
-  clave=$(python3 "$SCRIPT_DIR/cert_bucle.py" --tipo "$tipo" --ruta "$ruta" \
-          --max "$CERT_MAX_INTENTOS" --par "${AUDITOR_CERT_PAR:-$(nproc)}")
+  # $3 = desplazamiento de índice global (reanudación / modo híbrido); deja
+  # en CERT_REANUDA la última palabra probada si el motor se quedó sin éxito.
+  local tipo=$1 ruta=$2 desde=${3:-0} clave rc rf
+  CERT_REANUDA=
+  rf=$(mktemp)
+  clave=$(CERT_RESUME_FILE="$rf" python3 "$SCRIPT_DIR/cert_bucle.py" --tipo "$tipo" --ruta "$ruta" \
+          --max "$CERT_MAX_INTENTOS" --desde "$desde" --par "${AUDITOR_CERT_PAR:-$(nproc)}")
   rc=$?
+  CERT_REANUDA=$(head -n1 "$rf" 2>/dev/null)
+  rm -f "$rf"
   unset clave
   return $rc
 }
@@ -1797,27 +1956,63 @@ probar_clave_manual(){
 }
 
 probar_clave_diccionario(){
-  local tipo=$1 ruta=$2 wl rc=0 f
-  wl=$(preguntar_wordlist) || rc=$?
-  [ "$rc" -eq 0 ] || return 0
+  # $3 = wordlist ya elegida (CLI; vacío → preguntar), $4 = --ultima-palabra
+  local tipo=$1 ruta=$2 wl=${3:-} ultima=${4:-} rc=0 f j k desde
+  if [ -z "$wl" ]; then
+    wl=$(preguntar_wordlist) || rc=$?
+    [ "$rc" -eq 0 ] || return 0
+  fi
   if [ "$wl" = "@todos" ]; then
     local -a todas=()
     while IFS= read -r f; do todas+=("$WL_DIR/$f"); done < <(
       find "$WL_DIR" -maxdepth 1 -type f -name '*.txt' -printf '%f\n' 2>/dev/null | sort)
     if [ "${#todas[@]}" -eq 0 ]; then err "no hay wordlists en $WL_DIR"; return 0; fi
+    j=0; k=0; desde=0
+    if [ -n "$ultima" ]; then
+      for ((j=0; j<${#todas[@]}; j++)); do
+        k=$(grep -n -F -x -m1 -- "$ultima" "${todas[$j]}" 2>/dev/null | cut -d: -f1)
+        [ -n "$k" ] && break
+      done
+      if [ "$j" -ge "${#todas[@]}" ]; then
+        err 'la última palabra no está en ninguna lista; no se puede reanudar'
+        return 2
+      fi
+      desde=0
+      for ((f=0; f<j; f++)); do desde=$((desde + $(wc -l < "${todas[$f]}"))); done
+      desde=$((desde + k))
+      info "Reanudando tras la lista $((j+1))/${#todas[@]} línea $k (índice global $desde)"
+    fi
     info "Diccionario contra $(basename -- "$ruta"): ${#todas[@]} listas concatenadas de $WL_DIR · límite $CERT_MAX_INTENTOS intentos"
     # sustitución de procesos: si bucle_cert halla pronto, el cat muere por
     # SIGPIPE sin contaminar el código de salida (pipefail)
-    bucle_cert "$tipo" "$ruta" < <(cat -- "${todas[@]}")
-    return $?
+    bucle_cert "$tipo" "$ruta" "$desde" < <(
+      if [ "$desde" -gt 0 ]; then tail -n +"$((k+1))" -- "${todas[$j]}"
+      else cat -- "${todas[0]}"; fi
+      for ((f=j+1; f<${#todas[@]}; f++)); do cat -- "${todas[$f]}"; done)
+    rc=$?
+    [ "$rc" != 0 ] && hint_reanudar "--modo dictionary --ruta '$ruta' --wl all"
+    return $rc
   fi
   [[ "$wl" = /* ]] || wl="$PWD/$wl"
   if [ ! -f "$wl" ] || [ ! -r "$wl" ]; then
     err 'La wordlist no existe o no se puede leer'
     return 0
   fi
+  desde=0
+  if [ -n "$ultima" ]; then
+    desde=$(grep -n -F -x -m1 -- "$ultima" "$wl" | cut -d: -f1)
+    [ -n "$desde" ] || { err 'la última palabra no está en la wordlist; no se puede reanudar'; return 2; }
+    info "Reanudando tras la línea $desde de $(basename -- "$wl")"
+  fi
   info "Diccionario contra $(basename -- "$ruta"): límite $CERT_MAX_INTENTOS intentos"
-  bucle_cert "$tipo" "$ruta" < "$wl"
+  if [ "$desde" -gt 0 ]; then
+    bucle_cert "$tipo" "$ruta" "$desde" < <(tail -n +"$((desde+1))" -- "$wl")
+  else
+    bucle_cert "$tipo" "$ruta" 0 < "$wl"
+  fi
+  rc=$?
+  [ "$rc" != 0 ] && hint_reanudar "--modo dictionary --ruta '$ruta' --wl '$wl'"
+  return $rc
 }
 
 preguntar_juego_bruta(){
@@ -1841,9 +2036,12 @@ preguntar_juego_bruta(){
 }
 
 probar_clave_bruta(){
-  local tipo=$1 ruta=$2 cs longitud espacio espacio_txt
-  preguntar_juego_bruta || return 0
-  cs=$CS_BF; longitud=$LONG_BF
+  # $3/$4 = cs y longitud ya resueltas (CLI), $5 = --ultima-palabra
+  local tipo=$1 ruta=$2 cs=${3:-} longitud=${4:-} ultima=${5:-} espacio espacio_txt desde=0
+  if [ -z "$cs" ]; then
+    preguntar_juego_bruta || return 0
+    cs=$CS_BF; longitud=$LONG_BF
+  fi
   espacio=$(python3 - "$cs" "$longitud" <<'PY'
 import sys
 print(sum(len(sys.argv[1]) ** i for i in range(1, int(sys.argv[2]) + 1)))
@@ -1861,17 +2059,29 @@ PY
        "$espacio" "$CERT_MAX_INTENTOS"; then
     aviso "Se cortará en $CERT_MAX_INTENTOS intentos (ajusta con AUDITOR_CERT_MAX)"
   fi
-  python3 - "$cs" "$longitud" "$CERT_MAX_INTENTOS" <<'PY' | bucle_cert "$tipo" "$ruta"
+  if [ -n "$ultima" ]; then
+    desde=$(_decode_idx_bf "$cs" "$longitud" "$ultima") \
+      || { err 'la última palabra no pertenece a este espacio; no se puede reanudar'; return 2; }
+    info "Reanudando tras el candidato $desde"
+  fi
+  python3 - "$cs" "$longitud" "$CERT_MAX_INTENTOS" "$desde" <<'PY' | bucle_cert "$tipo" "$ruta" "$desde"
 import itertools, sys
-cs, n, maxn = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+cs, n, maxn, desde = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+it = itertools.chain.from_iterable(
+    itertools.product(cs, repeat=i) for i in range(1, n + 1))
 total = 0
-for i in range(1, n + 1):
-    for t in itertools.product(cs, repeat=i):
-        print(''.join(t))
-        total += 1
-        if maxn and total >= maxn:
-            sys.exit()
+for t in itertools.islice(it, desde, None):
+    print(''.join(t))
+    total += 1
+    if maxn and total >= maxn:
+        break
 PY
+  local rc=$?
+  if [ "$rc" != 0 ]; then
+    local j; j=$(_cs_a_juego "$cs")
+    [ -n "$j" ] && hint_reanudar "--modo brute-cpu --ruta '$ruta' --juego $j --longitud $longitud"
+  fi
+  return $rc
 }
 
 bin_gpu(){
@@ -1922,16 +2132,62 @@ bin_gpu(){
 
 probar_clave_gpu(){
   # Fuerza bruta PKCS#12 en GPU (kernel HIP: MAC-only, mismo orden de
-  # candidatos que la ruta CPU).
-  local tipo=$1 ruta=$2 bin cs longitud
+  # candidatos que la ruta CPU). $3 = formato DNI (espacio DNI en vez de
+  # juego/longitud), $4 = --ultima-palabra para reanudar.
+  local tipo=$1 ruta=$2 bin cs longitud dnifmt=${3:-} ultima=${4:-} desde=0 rf rc j
   if [ "$tipo" != "pkcs12" ]; then
     err 'la ruta GPU sólo cubre PKCS#12 (.p12/.pfx); para los demás tipos usa la fuerza bruta de CPU'
     return 0
   fi
   bin=$(bin_gpu) || return 0
-  preguntar_juego_bruta || return 0
-  cs=$CS_BF; longitud=$LONG_BF
-  "$bin" --ruta "$ruta" --cs "$cs" --longitud "$longitud" --max "$CERT_MAX_INTENTOS"
+  local -a args=()
+  if [ -n "$dnifmt" ]; then
+    _dni_fmt_num "$dnifmt" >/dev/null || { err "formato DNI inválido: $dnifmt"; return 2; }
+    args+=(--dni "$dnifmt")
+    if [ -n "$ultima" ]; then
+      desde=$(_dni_desde "$ultima") || { err 'la última palabra no es un DNI válido; no se puede reanudar'; return 2; }
+    fi
+  else
+    preguntar_juego_bruta || return 0
+    cs=$CS_BF; longitud=$LONG_BF
+    args+=(--cs "$cs" --longitud "$longitud")
+    if [ -n "$ultima" ]; then
+      desde=$(_decode_idx_bf "$cs" "$longitud" "$ultima") \
+        || { err 'la última palabra no pertenece a este espacio; no se puede reanudar'; return 2; }
+    fi
+  fi
+  [ "$desde" != 0 ] && info "Reanudando desde el índice $desde"
+  rf=$(mktemp)
+  CERT_RESUME_FILE="$rf" "$bin" --ruta "$ruta" "${args[@]}" \
+      --max "$CERT_MAX_INTENTOS" --desde "$desde"
+  rc=$?
+  CERT_REANUDA=$(head -n1 "$rf" 2>/dev/null)
+  rm -f "$rf"
+  if [ "$rc" != 0 ] && [ -n "$CERT_REANUDA" ]; then
+    if [ -n "$dnifmt" ]; then
+      hint_reanudar "--modo brute-gpu --ruta '$ruta' --dni-formato $dnifmt"
+    else
+      j=$(_cs_a_juego "$cs")
+      [ -n "$j" ] && hint_reanudar "--modo brute-gpu --ruta '$ruta' --juego $j --longitud $longitud"
+    fi
+  fi
+  return $rc
+}
+
+probar_clave_dni_cpu(){
+  # Espacio DNI (100 000 000 números, letra oficial n%23) en CPU. Mismo
+  # orden de candidatos que el kernel GPU (--dni): índice global = número.
+  local tipo=$1 ruta=$2 fmt=$3 ultima=${4:-} desde=0 rc f
+  f=$(_dni_fmt_num "$fmt") || { err "formato DNI inválido: $fmt"; return 2; }
+  if [ -n "$ultima" ]; then
+    desde=$(_dni_desde "$ultima") || { err 'la última palabra no es un DNI válido; no se puede reanudar'; return 2; }
+    info "Reanudando desde el índice $desde"
+  fi
+  info "DNI contra $(basename -- "$ruta"): formato $fmt · espacio 100 000 000 candidatos · límite $CERT_MAX_INTENTOS intentos"
+  gen_dni "$desde" 100000000 "$f" | bucle_cert "$tipo" "$ruta" "$desde"
+  rc=$?
+  [ "$rc" != 0 ] && hint_reanudar "--modo brute-cpu --ruta '$ruta' --dni-formato $fmt"
+  return $rc
 }
 
 probar_clave_hibrida(){
@@ -1940,18 +2196,22 @@ probar_clave_hibrida(){
   # medidos (GPU ~760k c/s, CPU ~146k c/s), de modo que ambos rangos se
   # agotan a la vez. El primero que halla mata al otro; el índice reportado
   # es global y comparable con las opciones 3 y 4.
-  local tipo=$1 ruta=$2 bin cs longitud total x gpu_d cpu_d pid_g pid_c rc_g= rc_c= rc
+  local tipo=$1 ruta=$2 bin cs= longitud= total x gpu_d cpu_d pid_g pid_c rc_g= rc_c= rc
+  local dnifmt=${3:-} _hib_int=0
   if [ "$tipo" != "pkcs12" ]; then
     err 'la ruta CPU+GPU sólo cubre PKCS#12 (.p12/.pfx); para los demás tipos usa la fuerza bruta de CPU'
     return 0
   fi
   bin=$(bin_gpu) || return 0
-  preguntar_juego_bruta || return 0
-  cs=$CS_BF; longitud=$LONG_BF
-  read -r total x x1 < <(python3 - "$cs" "$longitud" "$CERT_MAX_INTENTOS" <<'PY'
+  if [ -z "$dnifmt" ]; then
+    preguntar_juego_bruta || return 0
+    cs=$CS_BF; longitud=$LONG_BF
+  fi
+  read -r total x x1 < <(python3 - "$cs" "$longitud" "$CERT_MAX_INTENTOS" "$dnifmt" <<'PY'
 import sys
-cs, n, maxn = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-total = sum(len(cs) ** i for i in range(1, n + 1))
+cs, n, maxn, dnifmt = (sys.argv[1], int(sys.argv[2] or 0), int(sys.argv[3]),
+                       sys.argv[4])
+total = 10**8 if dnifmt else sum(len(cs) ** i for i in range(1, n + 1))
 if maxn:
     total = min(total, maxn)
 x = total * 84 // 100
@@ -1981,15 +2241,27 @@ PY
   # y el wait final no vuelve (con espacios >2^64 el CPU nunca se acaba
   # solo, que es lo que ocultaba el bug en espacios pequeños).
   set -m
+  trap '_hib_int=1' INT
   if [ "$x" != "0" ]; then
     info "partición: GPU candidatos 1..$x · CPU candidatos $x1..$total"
-    "$bin" --ruta "$ruta" --cs "$cs" --longitud "$longitud" --max "$x" \
-        >"$gpu_d/out" 2>"$gpu_d/err" & pid_g=$!
+    if [ -n "$dnifmt" ]; then
+      CERT_RESUME_FILE="$gpu_d/resume" "$bin" --ruta "$ruta" --dni "$dnifmt" \
+          --max "$x" >"$gpu_d/out" 2>"$gpu_d/err" & pid_g=$!
+    else
+      CERT_RESUME_FILE="$gpu_d/resume" "$bin" --ruta "$ruta" --cs "$cs" \
+          --longitud "$longitud" --max "$x" >"$gpu_d/out" 2>"$gpu_d/err" & pid_g=$!
+    fi
   else
     info "CPU recorre el espacio completo 1..$total"
   fi
+  if [ -n "$dnifmt" ]; then
+    gen_dni "$x" "$total" "$(_dni_fmt_num "$dnifmt")" | \
+  CERT_RESUME_FILE="$cpu_d/resume" python3 "$SCRIPT_DIR/cert_bucle.py" --tipo pkcs12 --ruta "$ruta" --max 0 \
+      --par "${AUDITOR_CERT_PAR:-$(( $(nproc) > 1 ? $(nproc) - 1 : 1 ))}" \
+      --desde "$x" >"$cpu_d/out" 2>"$cpu_d/err" & pid_c=$!
+  else
   python3 - "$cs" "$longitud" "$x" "$total" <<'PY' | \
-  python3 "$SCRIPT_DIR/cert_bucle.py" --tipo pkcs12 --ruta "$ruta" --max 0 \
+  CERT_RESUME_FILE="$cpu_d/resume" python3 "$SCRIPT_DIR/cert_bucle.py" --tipo pkcs12 --ruta "$ruta" --max 0 \
       --par "${AUDITOR_CERT_PAR:-$(( $(nproc) > 1 ? $(nproc) - 1 : 1 ))}" \
       --desde "$x" >"$cpu_d/out" 2>"$cpu_d/err" & pid_c=$!
 import sys
@@ -2015,7 +2287,12 @@ for i in range(desde, hasta):
 if buf:
     sys.stdout.write('\n'.join(buf) + '\n')
 PY
+  fi
   while :; do
+    if [ "$_hib_int" = 1 ]; then
+      aviso 'interrumpido (Ctrl-C): deteniendo ambos motores…'
+      break
+    fi
     [ -n "$rc_g" ] || { kill -0 "$pid_g" 2>/dev/null || { wait "$pid_g"; rc_g=$?; }; }
     [ -n "$rc_c" ] || { kill -0 "$pid_c" 2>/dev/null || { wait "$pid_c"; rc_c=$?; }; }
     { [ "$rc_g" = 0 ] || [ "$rc_c" = 0 ]; } && break
@@ -2038,6 +2315,21 @@ PY
   _mata_familia "$pid_c"
   wait "$pid_g" 2>/dev/null; wait "$pid_c" 2>/dev/null
   set +m
+  trap - INT
+  if [ "$_hib_int" = 1 ]; then
+    local uv j2
+    if [ -s "$gpu_d/resume" ]; then
+      uv=$(head -n1 "$gpu_d/resume")
+      info "La GPU paró en '$uv': AUDITOR_CERT_MAX=$CERT_MAX_INTENTOS $SCRIPT_DIR/auditor_generico.sh --tipo cert-crack --modo brute-gpu --ruta '$ruta' ${dnifmt:+--dni-formato $dnifmt} --ultima-palabra '$uv'"
+    fi
+    if [ -s "$cpu_d/resume" ]; then
+      uv=$(head -n1 "$cpu_d/resume")
+      j2=$(_cs_a_juego "$cs")
+      info "La CPU paró en '$uv': AUDITOR_CERT_MAX=$CERT_MAX_INTENTOS $SCRIPT_DIR/auditor_generico.sh --tipo cert-crack --modo brute-cpu --ruta '$ruta' ${dnifmt:+--dni-formato $dnifmt}${j2:+ --juego $j2 --longitud $longitud} --ultima-palabra '$uv'"
+    fi
+    rm -rf "$gpu_d" "$cpu_d"
+    return 130
+  fi
   if [ "$rc_g" = 0 ] || [ "$rc_c" = 0 ]; then
     # el «Ninguna coincide» del rango que no halló solo confunde tras el hallazgo
     cat "$gpu_d/err" "$cpu_d/err" | grep -v '^\[!\] Ninguna' 1>&2 || true
@@ -2053,11 +2345,29 @@ PY
   return $rc
 }
 
+probar_clave_dni(){
+  # submenú DNI: formato del candidato y motor
+  local tipo=$1 ruta=$2 fmt motor
+  printf 'Formato del DNI (letra oficial = tabla[n%%23]):\n  1) 00000000T\n  2) 00000000t\n  3) 00000000-T\n  4) 00000000-t\n'
+  fmt=$(preguntar 'Formato' 1) || return 0
+  case $fmt in
+    1) fmt=mayus;; 2) fmt=min;; 3) fmt=guion-mayus;; 4) fmt=guion-min;;
+    *) err 'formato desconocido'; return 0;;
+  esac
+  motor=$(preguntar 'Motor: 1) CPU 2) GPU (PKCS#12) 3) CPU+GPU (PKCS#12)' 1) || return 0
+  case $motor in
+    1) probar_clave_dni_cpu "$tipo" "$ruta" "$fmt";;
+    2) probar_clave_gpu "$tipo" "$ruta" "$fmt";;
+    3) probar_clave_hibrida "$tipo" "$ruta" "$fmt";;
+    *) err 'motor desconocido';;
+  esac
+}
+
 menu_metodo_cert(){
   local tipo=$1 ruta=$2 opcion
   while true; do
     printf '\n=== Método · %s (%s) ===\n' "$(basename -- "$ruta")" "$(cert_desc_tipo "$tipo")"
-    printf '  1) Introducir la contraseña manualmente\n  2) Diccionario / wordlist\n  3) Fuerza bruta (acotada)\n  4) Fuerza bruta por GPU (PKCS#12)\n  5) Fuerza bruta CPU+GPU (particionada, PKCS#12)\n  0) Volver\n'
+    printf '  1) Introducir la contraseña manualmente\n  2) Diccionario / wordlist\n  3) Fuerza bruta (acotada)\n  4) Fuerza bruta por GPU (PKCS#12)\n  5) Fuerza bruta CPU+GPU (particionada, PKCS#12)\n  6) Fuerza bruta DNI (00000000T y variantes)\n  0) Volver\n'
     opcion=$(preguntar 'Método' 0)
     case $opcion in
       0) return 0;;
@@ -2066,6 +2376,7 @@ menu_metodo_cert(){
       3) probar_clave_bruta "$tipo" "$ruta";;
       4) probar_clave_gpu "$tipo" "$ruta";;
       5) probar_clave_hibrida "$tipo" "$ruta";;
+      6) probar_clave_dni "$tipo" "$ruta";;
       *) err "opción desconocida: $opcion";;
     esac
   done
@@ -2178,6 +2489,30 @@ menu_web(){
   done
 }
 
+menu_dni_utilidades(){
+  # submenú nativo (sin objetivo ni red): comprobación de la letra oficial
+  # y generación aleatoria. CLI equivalente: --tipo dni-utils.
+  local opcion valor salida rc
+  while true; do
+    printf '\n=== Utilidades DNI ===\n  1) Comprobación de DNI\n  2) Generación aleatoria de DNI\n  0) Volver\n'
+    opcion=$(preguntar 'Utilidad' 0)
+    case $opcion in
+      0) return 0;;
+      1)
+        valor=$(preguntar 'DNI (12345678Z, 12345678-Z, 12345678z, 12345678-z)' '')
+        [ -z "$valor" ] && continue
+        rc=0; salida=$(_dni_comprobar "$valor") || rc=$?
+        case $rc in
+          0) info "$salida";;
+          1) err "$salida";;
+          *) err "$salida";;
+        esac;;
+      2) info "DNI aleatorio: $(_dni_aleatorio 1)";;
+      *) err "opción desconocida: $opcion";;
+    esac
+  done
+}
+
 menu_otros(){
   local -a nombres=('SSH: prueba de contraseña' 'FTP: prueba de contraseña'
            'Buscar credenciales expuestas' 'Inventario WASM'
@@ -2189,10 +2524,12 @@ menu_otros(){
   while true; do
     printf '\n=== Otros ===\n'
     for ((i=0; i<${#nombres[@]}; i++)); do printf '  %d) %s\n' "$((i+1))" "${nombres[$i]}"; done
-    printf '  0) Volver\n'
+    printf '  %d) Utilidades DNI (comprobación y aleatorio)\n  0) Volver\n' "$((${#nombres[@]}+1))"
     opcion=$(preguntar 'Auditoría' 0)
     [ "$opcion" = 0 ] && return 0
-    if [[ "$opcion" =~ ^[1-9][0-9]*$ ]] && [ "$opcion" -le "${#ids[@]}" ]; then
+    if [ "$opcion" = "$((${#nombres[@]}+1))" ]; then
+      ( set +x +a; menu_dni_utilidades )
+    elif [[ "$opcion" =~ ^[1-9][0-9]*$ ]] && [ "$opcion" -le "${#ids[@]}" ]; then
       ejecutar_ronda "${ids[$((opcion-1))]}"
     else
       err "opción desconocida: $opcion"
@@ -2673,8 +3010,103 @@ limpiar_sensibles(){
   fi
 }
 
+cert_crack_cli(){
+  # CLI del bloque certificados (opción 8 del menú) para poder reanudar y
+  # automatizar: --modo dictionary|brute-cpu|brute-gpu|brute-both, con
+  # --wl (diccionario), --dni-formato (espacio DNI) o --juego/--longitud.
+  local ruta= modo= wl= ultima= dnifmt= juego= long= seco=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --ruta) [ $# -ge 2 ] || { err 'falta valor para --ruta'; return 2; }; ruta=$2; shift 2;;
+      --modo) [ $# -ge 2 ] || { err 'falta valor para --modo'; return 2; }; modo=$2; shift 2;;
+      --wl|--word-list|--wordlist) [ $# -ge 2 ] || { err 'falta valor para --wl'; return 2; }; wl=$2; shift 2;;
+      --ultima-palabra) [ $# -ge 2 ] || { err 'falta valor para --ultima-palabra'; return 2; }; ultima=$2; shift 2;;
+      --dni-formato) [ $# -ge 2 ] || { err 'falta valor para --dni-formato'; return 2; }; dnifmt=$2; shift 2;;
+      --juego) [ $# -ge 2 ] || { err 'falta valor para --juego'; return 2; }; juego=$2; shift 2;;
+      --longitud) [ $# -ge 2 ] || { err 'falta valor para --longitud'; return 2; }; long=$2; shift 2;;
+      --yes|-y) shift;;
+      --dry-run) seco=1; shift;;
+      *) err "opción desconocida: $1"; return 2;;
+    esac
+  done
+  if [ -z "$ruta" ] || [ ! -f "$ruta" ]; then
+    err 'falta --ruta o el fichero no existe'
+    return 2
+  fi
+  if [ -n "$dnifmt" ]; then
+    _dni_fmt_num "$dnifmt" >/dev/null || { err '--dni-formato: mayus|min|guion-mayus|guion-min'; return 2; }
+  fi
+  local tipo cs=
+  tipo=$(cert_detectar "$ruta")
+  case "$modo" in
+    dictionary)
+      [ -n "$wl" ] || { err 'falta --wl (ruta de wordlist o «all»)'; return 2; }
+      [ "$wl" = all ] && wl=@todos
+      if [ "$seco" = 1 ]; then
+        echo "Plan: diccionario $wl contra $ruta (detectado: $tipo, límite $CERT_MAX_INTENTOS)"
+        return 0
+      fi
+      probar_clave_diccionario "$tipo" "$ruta" "$wl" "$ultima";;
+    brute-cpu|brute-gpu|brute-both)
+      if [ -z "$dnifmt" ]; then
+        cs=$(_juego_a_cs "$juego") || { err 'falta --juego (1-8) o --dni-formato'; return 2; }
+        [[ "$long" =~ ^([1-9]|1[0-9]|2[0-4])$ ]] || { err 'falta --longitud (1-24)'; return 2; }
+      fi
+      if [ "$seco" = 1 ]; then
+        echo "Plan: $modo contra $ruta (detectado: $tipo, límite $CERT_MAX_INTENTOS)"
+        return 0
+      fi
+      case "$modo" in
+        brute-cpu)
+          if [ -n "$dnifmt" ]; then
+            probar_clave_dni_cpu "$tipo" "$ruta" "$dnifmt" "$ultima"
+          else
+            probar_clave_bruta "$tipo" "$ruta" "$cs" "$long" "$ultima"
+          fi;;
+        brute-gpu) probar_clave_gpu "$tipo" "$ruta" "$dnifmt" "$ultima";;
+        brute-both) probar_clave_hibrida "$tipo" "$ruta" "$dnifmt";;
+      esac;;
+    *) err '--modo: dictionary|brute-cpu|brute-gpu|brute-both'; return 2;;
+  esac
+}
+
+dni_utils_cli(){
+  # CLI del submenú «Utilidades DNI» (Otros → Utilidades DNI)
+  local modo= valor= cantidad=1 seco=0 salida rc
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --modo) [ $# -ge 2 ] || { err 'falta valor para --modo'; return 2; }; modo=$2; shift 2;;
+      --dni) [ $# -ge 2 ] || { err 'falta valor para --dni'; return 2; }; valor=$2; shift 2;;
+      --cantidad) [ $# -ge 2 ] || { err 'falta valor para --cantidad'; return 2; }; cantidad=$2; shift 2;;
+      --yes|-y) shift;;
+      --dry-run) seco=1; shift;;
+      *) err "opción desconocida: $1"; return 2;;
+    esac
+  done
+  # `--modo dni --dni X` (alias sin modo interno) comprueba; `--modo dni`
+  # a secas genera uno aleatorio
+  if [ -z "$modo" ]; then
+    if [ -n "$valor" ]; then modo=comprobar; else modo=aleatorio; fi
+  fi
+  case "$modo" in
+    comprobar)
+      [ -n "$valor" ] || { err 'falta --dni (p. ej. 12345678Z)'; return 2; }
+      if [ "$seco" = 1 ]; then echo "Plan: comprobar la letra oficial de $valor"; return 0; fi
+      rc=0; salida=$(_dni_comprobar "$valor") || rc=$?
+      if [ "$rc" = 0 ]; then info "$salida"; else err "$salida"; fi
+      return "$rc";;
+    aleatorio)
+      [[ "$cantidad" =~ ^[1-9][0-9]{0,3}$ ]] || { err '--cantidad admite 1-10000'; return 2; }
+      if [ "$seco" = 1 ]; then echo "Plan: generar $cantidad DNI(s) aleatorio(s) con letra oficial"; return 0; fi
+      local d
+      while IFS= read -r d; do info "DNI: $d"; done < <(_dni_aleatorio "$cantidad")
+      return 0;;
+    *) err '--modo: comprobar|aleatorio'; return 2;;
+  esac
+}
+
 despachar_extra(){
-  local tipo= modulo= arg tiempo=
+  local tipo= modulo= arg tiempo= modo_val=
   local -a restantes=()
   while [ $# -gt 0 ]; do
     if [ "$1" = --tipo ]; then
@@ -2683,7 +3115,9 @@ despachar_extra(){
       shift 2
     elif [ "$1" = --modo ] && [[ "${2:-}" != [0-9]* ]]; then
       [ $# -ge 2 ] || { err "falta valor para --modo"; exit 2; }
-      tipo=$(alias_modo "$2")
+      # igual que en main: solo pisa el tipo si el nombre es un modo extra
+      modo_val=$2
+      if es_modo_extra "$2"; then tipo=$(alias_modo "$2"); fi
       shift 2
     elif [ "$1" = --tiempo ]; then
       [ $# -ge 2 ] || { err "falta valor para --tiempo"; exit 2; }
@@ -2695,6 +3129,23 @@ despachar_extra(){
     fi
   done
   tipo=$(alias_modo "$tipo")
+  if [ "$tipo" = cert-crack ]; then
+    # --modo se consume arriba: reinyectárselo al CLI (dictionary|brute-*)
+    local -a re=()
+    [ -n "$modo_val" ] && re=(--modo "$modo_val")
+    cert_crack_cli "${re[@]}" "${restantes[@]}"
+    exit $?
+  fi
+  if [ "$tipo" = dni-utils ]; then
+    # --modo dni es el alias del TIPO (no un modo interno): solo se reinyecta
+    # si es comprobar|aleatorio
+    local -a re=()
+    case "$modo_val" in
+      comprobar|aleatorio) re=(--modo "$modo_val");;
+    esac
+    dni_utils_cli "${re[@]}" "${restantes[@]}"
+    exit $?
+  fi
   if [ "$tipo" = live-scan ]; then
     local seco=0
     for arg in "${restantes[@]}"; do
@@ -2924,7 +3375,10 @@ main(){
   for ((i=0; i+1<${#entrada[@]}; i++)); do
     case "${entrada[$i]}" in
       --tipo) modo_extra=${entrada[$((i+1))]};;
-      --modo) [[ "${entrada[$((i+1))]}" =~ ^[0-9]+$ ]] || modo_extra=${entrada[$((i+1))]};;
+      # --modo sólo reemplaza el modo si el nombre ES un modo extra conocido
+      # (así `--tipo cert-crack --modo dictionary` no se pisa a sí mismo)
+      --modo) [[ "${entrada[$((i+1))]}" =~ ^[0-9]+$ ]] || {
+                es_modo_extra "${entrada[$((i+1))]}" && modo_extra=${entrada[$((i+1))]}; };;
     esac
   done
   if es_modo_extra "$modo_extra"; then

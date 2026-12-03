@@ -22,10 +22,19 @@
  * Compilar: hipcc -O2 [--offload-arch=gfxNNNN] -o pkcs12_bf pkcs12_bf.hip
  */
 #include <hip/hip_runtime.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+static const char DNILET[23] = {
+    'T','R','W','A','G','M','Y','F','P','D','X','B','N','J',
+    'Z','S','Q','V','H','L','C','K','E'};
+
+static volatile sig_atomic_t g_senal = 0;
+static void on_senal(int s) { g_senal = s; }
 
 #define MAXPW 24
 #define MAXSALT 64
@@ -69,6 +78,15 @@ __host__ __device__ static inline u192 u192_add(u192 a, u192 b) {
     }
     return r;
 }
+__host__ __device__ static inline u192 u192_sub_u64(u192 a, uint64_t b) {
+    u192 r;
+    r.v[0] = a.v[0] - b;
+    uint64_t borrow = (a.v[0] < b) ? 1ull : 0ull;
+    r.v[1] = a.v[1] - borrow;
+    r.v[2] = a.v[2] - ((a.v[1] < borrow) ? 1ull : 0ull);
+    return r;
+}
+
 __host__ __device__ static inline u192 u192_add_u64(u192 a, uint64_t b) {
     u192 r = a; uint64_t carry = b;
     for (int i = 0; i < 3; i++) {
@@ -308,6 +326,7 @@ extern "C" __global__ void __launch_bounds__(THREADS) bf_kernel(
     const uint32_t* cv0, uint32_t iters, int is256,
     const uint8_t* macdata, uint32_t mdLen, const uint32_t* expected,
     const char* cs, int csLen, const uint64_t* cnt3, int maxLen,
+    int dni_fmt,
     uint64_t s0, uint64_t s1, uint64_t s2, unsigned long long batch,
     int* found, uint64_t* found_idx)
 {
@@ -316,10 +335,35 @@ extern "C" __global__ void __launch_bounds__(THREADS) bf_kernel(
     for (unsigned long long t = (unsigned long long)blockIdx.x * blockDim.x
                                 + threadIdx.x; t < batch; t += stride) {
         if (*found) return;
-        /* idx -> (longitud, digitos): mismo orden que itertools.product */
         u192 g = u192_add_u64(base, t);
+        /* digitos empaquetados en 3 uint64 (hasta 24 chars), caracter j */
+        uint64_t d0 = 0, d1 = 0, d2 = 0;
+        int len;
+        if (dni_fmt) {
+            /* DNI: 8 digitos + letra oficial (n%23). fmt 1/2 sin guion,
+             * 3/4 con guion; 2/4 letra en minuscula. El indice global es
+             * el propio numero: candidato n = %08d(n) + guion? + letra. */
+            if (g.v[1] | g.v[2]) return;
+            unsigned long long n = g.v[0];
+            if (n >= 100000000ull) return;
+            unsigned long long xx = n;
+            for (int j = 7; j >= 0; j--) {
+                d0 |= (uint64_t)(uint8_t)('0' + (xx % 10)) << (8 * j);
+                xx /= 10;
+            }
+            char L = DNILET[n % 23];
+            if (dni_fmt == 2 || dni_fmt == 4) L = (char)(L + 32);
+            int pos = 8;
+            if (dni_fmt >= 3) {
+                d1 |= (uint64_t)(uint8_t)'-' << (8 * (pos - 8));
+                pos++;
+            }
+            d1 |= (uint64_t)(uint8_t)L << (8 * (pos - 8));
+            len = pos + 1;
+        } else {
+        /* idx -> (longitud, digitos): mismo orden que itertools.product */
         u192 x = g;
-        int len = 0;
+        len = 0;
         for (;;) {
             if (len >= maxLen) return;
             u192 c; c.v[0] = cnt3[3 * len]; c.v[1] = cnt3[3 * len + 1];
@@ -328,8 +372,6 @@ extern "C" __global__ void __launch_bounds__(THREADS) bf_kernel(
             x = u192_sub(x, c); len++;
         }
         len++;
-        /* digitos empaquetados en 3 uint64 (hasta 24 chars), caracter j */
-        uint64_t d0 = 0, d1 = 0, d2 = 0;
         if (!(x.v[1] | x.v[2])) {
             /* ruta rapida: indice de longitud cabe en 64 bits (lo normal) */
             uint64_t xx = x.v[0];
@@ -348,6 +390,7 @@ extern "C" __global__ void __launch_bounds__(THREADS) bf_kernel(
                 else if (j < 16) d1 |= (uint64_t)c << (8 * (j - 8));
                 else             d2 |= (uint64_t)c << (8 * (j - 16));
             }
+        }
         }
         /* P' = BMPString(candidato) repetido ciclicamente, 16 palabras */
         int plen = 2 * len + 2;
@@ -563,7 +606,7 @@ static int parse_p12(uint8_t* der, size_t fsz, struct P12Info* o) {
 
 int main(int argc, char** argv) {
     const char* ruta = NULL; const char* cs = NULL;
-    int longitud = 0, comprobar = 0;
+    int longitud = 0, comprobar = 0, dni_fmt = 0;
     u192 maxn, desde;
     maxn.v[0] = maxn.v[1] = maxn.v[2] = 0;
     desde = maxn;
@@ -579,9 +622,18 @@ int main(int argc, char** argv) {
             if (parse_u192(argv[++i], &desde)) {
                 fprintf(stderr, "[-] --desde no es un decimal valido\n"); return 2; }
         }
+        else if (!strcmp(argv[i], "--dni") && i + 1 < argc) {
+            const char* d = argv[++i];
+            if (!strcmp(d, "mayus")) dni_fmt = 1;
+            else if (!strcmp(d, "min")) dni_fmt = 2;
+            else if (!strcmp(d, "guion-mayus")) dni_fmt = 3;
+            else if (!strcmp(d, "guion-min")) dni_fmt = 4;
+            else { fprintf(stderr, "[-] --dni: mayus|min|guion-mayus|guion-min\n"); return 2; }
+        }
         else if (!strcmp(argv[i], "--comprobar")) comprobar = 1;
-        else { fprintf(stderr, "uso: pkcs12_bf --ruta F [--cs CHARS --longitud N [--max M] [--desde I] | --comprobar]\n"); return 2; }
+        else { fprintf(stderr, "uso: pkcs12_bf --ruta F [--cs CHARS --longitud N | --dni mayus|min|guion-mayus|guion-min] [--max M] [--desde I] | --comprobar\n"); return 2; }
     }
+    if (dni_fmt && !comprobar) { cs = "0123456789"; longitud = 8; }
     if (!ruta || (!comprobar && (longitud < 1 || longitud > MAXPW))) {
         fprintf(stderr, "[-] faltan argumentos o longitud fuera de 1-%d\n", MAXPW);
         return 2;
@@ -637,6 +689,11 @@ int main(int argc, char** argv) {
     u192 cnt[MAXPW];
     u192 total; total.v[0] = total.v[1] = total.v[2] = 0;
     u192 acc = total; acc.v[0] = 1;
+    if (dni_fmt) {
+        total.v[0] = 100000000ull;
+        cnt[0] = total;
+        goto espacio_listo;
+    }
     for (int l = 1; l <= longitud; l++) {
         if (u192_mul_small_ovf(&acc, (uint32_t)csLen)) {
             /* inalcanzable con MAXPW=24; guarda por si sube */
@@ -658,6 +715,7 @@ int main(int argc, char** argv) {
         cnt[l - 1] = acc;
         total = u192_add(total, acc);
     }
+espacio_listo:
     if (!u192_is_zero(maxn) && u192_lt(maxn, total)) total = maxn;
     if (!u192_lt(desde, total)) {
         char b1[64], b2[64];
@@ -668,8 +726,9 @@ int main(int argc, char** argv) {
     {
         char b1[64];
         u192_dec(desde, b1);
-        fprintf(stderr, "[i] Espacio de busqueda: %.3g candidatos (GPU, %s, %u iteraciones)%s\n",
+        fprintf(stderr, "[i] Espacio de busqueda: %.3g candidatos (GPU, %s, %s%u iteraciones)%s\n",
                 u192_to_double(u192_sub(total, desde)), is256 ? "SHA-256" : "SHA-1",
+                dni_fmt ? "DNI, " : "",
                 (unsigned)iters,
                 !u192_is_zero(desde) ? " — rango por indice" : "");
         (void)b1;
@@ -705,13 +764,47 @@ int main(int argc, char** argv) {
 
     u192 done = desde, visto = desde;
     u192 bmax; bmax.v[0] = BATCH; bmax.v[1] = bmax.v[2] = 0;
+    double prog_sec = 3.0;
+    { const char* ps = getenv("AUDITOR_GPU_PROGRESO_SEC");
+      if (ps && *ps) { double v = atof(ps); if (v >= 0.5) prog_sec = v; } }
+    struct timespec t0, tv;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    tv = t0;
+    signal(SIGINT, on_senal);
+    signal(SIGTERM, on_senal);
+    /* deja el ultimo candidato probado para --ultima-palabra (si el auditor
+     * pide CERT_RESUME_FILE) */
+    const char* resume_file = getenv("CERT_RESUME_FILE");
+    #define ESCRIBE_RESUME() do {                                        \
+        if (resume_file && u192_lt(desde, done)) {                       \
+            u192 last = u192_sub_u64(done, 1);                           \
+            char cand[64];                                               \
+            if (dni_fmt) {                                               \
+                unsigned long long n = last.v[0];                        \
+                char L = DNILET[n % 23];                                 \
+                if (dni_fmt == 2 || dni_fmt == 4) L = (char)(L + 32);    \
+                if (dni_fmt >= 3) snprintf(cand, sizeof cand, "%08llu-%c", n, L); \
+                else snprintf(cand, sizeof cand, "%08llu%c", n, L);      \
+            } else {                                                     \
+                u192 x = last;                                           \
+                int l = 0;                                               \
+                while (l < longitud && !u192_lt(x, cnt[l])) { x = u192_sub(x, cnt[l]); l++; } \
+                int len = l + 1;                                         \
+                for (int j = len - 1; j >= 0; j--)                       \
+                    cand[j] = cs[u192_div_small(&x, (uint32_t)csLen)];   \
+                cand[len] = 0;                                           \
+            }                                                            \
+            FILE* rf = fopen(resume_file, "w");                          \
+            if (rf) { fprintf(rf, "%s\n", cand); fclose(rf); }           \
+        }                                                                \
+    } while (0)
     while (u192_lt(done, total)) {
         u192 rest = u192_sub(total, done);
         unsigned long long batch = u192_lt(rest, bmax) ? rest.v[0] : BATCH;
         (void)hipMemset(d_found, 0, sizeof(int));
         bf_kernel<<<BLOCKS, THREADS>>>(d_cv0, (uint32_t)iters, is256,
                                        d_macdata, (uint32_t)mdLen, d_exp,
-                                       d_cs, csLen, d_cnt, longitud,
+                                       d_cs, csLen, d_cnt, longitud, dni_fmt,
                                        done.v[0], done.v[1], done.v[2], batch,
                                        d_found, d_idx);
         err = hipDeviceSynchronize();
@@ -726,14 +819,22 @@ int main(int argc, char** argv) {
             uint64_t idx3[3] = {0, 0, 0};
             (void)hipMemcpy(idx3, d_idx, sizeof(uint64_t) * 3, hipMemcpyDeviceToHost);
             u192 idx; idx.v[0] = idx3[0]; idx.v[1] = idx3[1]; idx.v[2] = idx3[2];
+            char pw[MAXPW + 2];
+            if (dni_fmt) {
+                unsigned long long n = idx.v[0];
+                char L = DNILET[n % 23];
+                if (dni_fmt == 2 || dni_fmt == 4) L = (char)(L + 32);
+                if (dni_fmt >= 3) snprintf(pw, sizeof pw, "%08llu-%c", n, L);
+                else snprintf(pw, sizeof pw, "%08llu%c", n, L);
+            } else {
             u192 x = idx;
             int l = 0;
             while (l < longitud && !u192_lt(x, cnt[l])) { x = u192_sub(x, cnt[l]); l++; }
             int len = l + 1;
-            char pw[MAXPW + 1];
             for (int j = len - 1; j >= 0; j--)
                 pw[j] = cs[u192_div_small(&x, (uint32_t)csLen)];
             pw[len] = 0;
+            }
             char b1[64];
             u192_dec(u192_add_u64(idx, 1), b1);
             fprintf(stderr, "[+] Contraseña hallada al candidato %s: %s\n", b1, pw);
@@ -741,14 +842,23 @@ int main(int argc, char** argv) {
             return 0;
         }
         done = u192_add_u64(done, batch);
-        u192 delta = u192_sub(done, visto);
-        if (!(delta.v[1] | delta.v[2]) && delta.v[0] >= 10000000ull) {
-            visto = done;
+        struct timespec tn;
+        clock_gettime(CLOCK_MONOTONIC, &tn);
+        if (difftime(tn.tv_sec, tv.tv_sec) >= prog_sec) {
+            tv = tn;
             char b1[64];
             u192_dec(done, b1);
-            fprintf(stderr, "  %s candidatos probados…\n", b1);
+            double el = difftime(tn.tv_sec, t0.tv_sec);
+            fprintf(stderr, "  %s candidatos probados durante %02d:%02d:%02d…\n",
+                    b1, (int)(el / 3600), ((int)el / 60) % 60, (int)el % 60);
+        }
+        if (g_senal) {
+            ESCRIBE_RESUME();
+            fprintf(stderr, "[!] Búsqueda interrumpida; punto de reanudación guardado\n");
+            return 130;
         }
     }
+    ESCRIBE_RESUME();
     {
         char b1[64];
         u192_dec(u192_sub(done, desde), b1);
