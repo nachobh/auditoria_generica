@@ -322,6 +322,35 @@ __device__ int hmac_mac(const uint32_t* A, const uint8_t* msg, uint32_t mLen,
 
 /* ---------- kernel ---------- */
 
+/* verificación MAC-only de un candidato ya empaquetado en 3 uint64 */
+__device__ static int verify_packed(const uint32_t* cv0, uint32_t iters,
+                                    int is256, const uint8_t* macdata,
+                                    uint32_t mdLen, const uint32_t* expected,
+                                    uint64_t d0, uint64_t d1, uint64_t d2,
+                                    int len) {
+    /* P' = BMPString(candidato) repetido ciclicamente, 16 palabras */
+    int plen = 2 * len + 2;
+    uint32_t P[16];
+    for (int j = 0; j < 16; j++) {
+        uint32_t v = 0;
+        for (int q = 0; q < 4; q++) {
+            int b = 4 * j + q, m = b % plen;
+            uint8_t byte = 0;
+            if (m < 2 * len && (m & 1)) {
+                int ci = m >> 1;
+                byte = (uint8_t)(ci < 8 ? (d0 >> (8 * ci))
+                        : ci < 16 ? (d1 >> (8 * (ci - 8)))
+                                  : (d2 >> (8 * (ci - 16))));
+            }
+            v = (v << 8) | byte;
+        }
+        P[j] = v;
+    }
+    uint32_t A[8];
+    kdf_mac(cv0, P, iters, is256, A);
+    return hmac_mac(A, macdata, mdLen, is256, expected);
+}
+
 extern "C" __global__ void __launch_bounds__(THREADS) bf_kernel(
     const uint32_t* cv0, uint32_t iters, int is256,
     const uint8_t* macdata, uint32_t mdLen, const uint32_t* expected,
@@ -392,31 +421,34 @@ extern "C" __global__ void __launch_bounds__(THREADS) bf_kernel(
             }
         }
         }
-        /* P' = BMPString(candidato) repetido ciclicamente, 16 palabras */
-        int plen = 2 * len + 2;
-        uint32_t P[16];
-        for (int j = 0; j < 16; j++) {
-            uint32_t v = 0;
-            for (int q = 0; q < 4; q++) {
-                int b = 4 * j + q, m = b % plen;
-                uint8_t byte = 0;
-                if (m < 2 * len && (m & 1)) {
-                    int ci = m >> 1;
-                    byte = (uint8_t)(ci < 8 ? (d0 >> (8 * ci))
-                            : ci < 16 ? (d1 >> (8 * (ci - 8)))
-                                      : (d2 >> (8 * (ci - 16))));
-                }
-                v = (v << 8) | byte;
-            }
-            P[j] = v;
-        }
-        uint32_t A[8];
-        kdf_mac(cv0, P, iters, is256, A);
-        if (hmac_mac(A, macdata, mdLen, is256, expected)) {
+        if (verify_packed(cv0, iters, is256, macdata, mdLen, expected,
+                          d0, d1, d2, len)) {
             if (atomicExch(found, 1) == 0) {
                 found_idx[0] = g.v[0]; found_idx[1] = g.v[1];
                 found_idx[2] = g.v[2];
             }
+            return;
+        }
+    }
+}
+
+/* diccionario: cada candidato llega ya empaquetado por el host; lineidx[t]
+ * es el desplazamiento de LINEA (cuenta las >MAXPW omitidas) para que el
+ * indice global coincida con el del diccionario en CPU */
+extern "C" __global__ void __launch_bounds__(THREADS) bf_wl_kernel(
+    const uint32_t* cv0, uint32_t iters, int is256,
+    const uint8_t* macdata, uint32_t mdLen, const uint32_t* expected,
+    const uint64_t* words, const uint8_t* lens, const uint64_t* lineidx,
+    unsigned long long batch, int* found, uint64_t* found_idx)
+{
+    unsigned long long stride = (unsigned long long)gridDim.x * blockDim.x;
+    for (unsigned long long t = (unsigned long long)blockIdx.x * blockDim.x
+                                + threadIdx.x; t < batch; t += stride) {
+        if (*found) return;
+        if (verify_packed(cv0, iters, is256, macdata, mdLen, expected,
+                          words[3 * t], words[3 * t + 1], words[3 * t + 2],
+                          (int)lens[t])) {
+            if (atomicExch(found, 1) == 0) found_idx[0] = t;
             return;
         }
     }
@@ -604,8 +636,173 @@ static int parse_p12(uint8_t* der, size_t fsz, struct P12Info* o) {
     return 1;
 }
 
+/* diccionario en GPU: lee lineas (ruta o «-» = stdin), salta --desde,
+ * verifica lotes de BATCH con bf_wl_kernel. El indice reportado es el
+ * numero de linea (1-based, contando las >MAXPW omitidas), comparable con
+ * la ruta CPU. --max cota el indice global igual que en los otros modos. */
+static int run_wl(const char* wlpath, const uint32_t* cv0h,
+                  unsigned long long iters, int is256,
+                  const uint8_t* macdata, size_t mdLen,
+                  const uint32_t* exph, u192 desde, u192 maxn) {
+    if (desde.v[1] | desde.v[2]) {
+        fprintf(stderr, "[-] --desde demasiado grande para un diccionario\n");
+        return 2;
+    }
+    FILE* in = strcmp(wlpath, "-") ? fopen(wlpath, "rb") : stdin;
+    if (!in) { fprintf(stderr, "[-] no se puede leer %s\n", wlpath); return 2; }
+    unsigned long long desde0 = desde.v[0], saltadas = 0;
+    char* line = NULL; size_t cap = 0;
+    while (saltadas < desde0) {
+        ssize_t n = getline(&line, &cap, in);
+        if (n < 0) {
+            fprintf(stderr, "[!] Rango vacio: --desde %llu >= lineas del diccionario\n",
+                    desde0);
+            free(line);
+            return 1;
+        }
+        saltadas++;
+    }
+    uint32_t *d_cv0, *d_exp; uint8_t* d_macdata;
+    uint64_t* d_words; uint8_t* d_lens; uint64_t* d_idx;
+    int* d_found; uint64_t* d_lineidx;
+    int herr = 0;
+    herr |= (int)hipMalloc((void**)&d_cv0, 32);
+    herr |= (int)hipMalloc((void**)&d_exp, 32);
+    herr |= (int)hipMalloc((void**)&d_macdata, mdLen);
+    herr |= (int)hipMalloc((void**)&d_words, sizeof(uint64_t) * 3 * BATCH);
+    herr |= (int)hipMalloc((void**)&d_lens, BATCH);
+    herr |= (int)hipMalloc((void**)&d_lineidx, sizeof(uint64_t) * BATCH);
+    herr |= (int)hipMalloc((void**)&d_found, sizeof(int));
+    herr |= (int)hipMalloc((void**)&d_idx, sizeof(uint64_t));
+    if (herr != 0) {
+        fprintf(stderr, "[-] GPU no disponible (err=%d); usa la fuerza bruta de CPU\n", herr);
+        return 2;
+    }
+    (void)hipMemcpy(d_cv0, cv0h, 32, hipMemcpyHostToDevice);
+    (void)hipMemcpy(d_exp, exph, 32, hipMemcpyHostToDevice);
+    (void)hipMemcpy(d_macdata, macdata, mdLen, hipMemcpyHostToDevice);
+    uint64_t* h_words = (uint64_t*)malloc(sizeof(uint64_t) * 3 * BATCH);
+    uint8_t* h_lens = (uint8_t*)malloc(BATCH);
+    uint64_t* h_idx = (uint64_t*)malloc(sizeof(uint64_t) * BATCH);
+    if (!h_words || !h_lens || !h_idx) { fprintf(stderr, "[-] sin memoria\n"); return 2; }
+
+    const char* resume_file = getenv("CERT_RESUME_FILE");
+    char* last_word = NULL;
+    unsigned long long lineas = 0, probados = 0, largas = 0;
+    double prog_sec = 3.0;
+    { const char* ps = getenv("AUDITOR_GPU_PROGRESO_SEC");
+      if (ps && *ps) { double v = atof(ps); if (v >= 0.5) prog_sec = v; } }
+    struct timespec t0, tv;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    tv = t0;
+    signal(SIGINT, on_senal);
+    signal(SIGTERM, on_senal);
+    fprintf(stderr, "[i] Diccionario %s en GPU (%s, %llu iteraciones) — desde la linea %llu\n",
+            strcmp(wlpath, "-") ? wlpath : "(stdin)", is256 ? "SHA-256" : "SHA-1",
+            iters, desde0);
+    for (;;) {
+        unsigned long long count = 0;
+        int eof = 0;
+        for (; count < BATCH; ) {
+            ssize_t n = getline(&line, &cap, in);
+            if (n < 0) { eof = 1; break; }
+            while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
+            if (!maxn.v[1] && !maxn.v[2] && maxn.v[0] && desde0 + lineas + 1 > maxn.v[0]) {
+                /* tope: esta linea (indice global desde0+lineas) y las
+                 * siguientes quedan fuera */
+                eof = 1;
+                break;
+            }
+            lineas++;
+            free(last_word);
+            last_word = strdup(line);   /* punto de reanudacion exacto */
+            if ((size_t)n > MAXPW) { largas++; continue; }
+            uint64_t d0 = 0, d1 = 0, d2 = 0;
+            for (ssize_t j = 0; j < n; j++) {
+                uint64_t b = (uint8_t)line[j];
+                if (j < 8) d0 |= b << (8 * j);
+                else if (j < 16) d1 |= b << (8 * (j - 8));
+                else d2 |= b << (8 * (j - 16));
+            }
+            h_words[3 * count] = d0; h_words[3 * count + 1] = d1;
+            h_words[3 * count + 2] = d2;
+            h_lens[count] = (uint8_t)n;
+            h_idx[count] = lineas - 1;   /* desplazamiento desde --desde */
+            count++;
+        }
+        if (count) {
+            (void)hipMemcpy(d_words, h_words, sizeof(uint64_t) * 3 * count,
+                            hipMemcpyHostToDevice);
+            (void)hipMemcpy(d_lens, h_lens, count, hipMemcpyHostToDevice);
+            (void)hipMemcpy(d_lineidx, h_idx, sizeof(uint64_t) * count,
+                            hipMemcpyHostToDevice);
+            (void)hipMemset(d_found, 0, sizeof(int));
+            bf_wl_kernel<<<BLOCKS, THREADS>>>(d_cv0, (uint32_t)iters, is256,
+                                              d_macdata, (uint32_t)mdLen, d_exp,
+                                              d_words, d_lens, d_lineidx,
+                                              count, d_found, d_idx);
+            hipError_t err = hipDeviceSynchronize();
+            if (err != hipSuccess) {
+                fprintf(stderr, "[-] fallo en GPU (%s); usa el diccionario en CPU\n",
+                        hipGetErrorString(err));
+                return 2;
+            }
+            int found = 0;
+            (void)hipMemcpy(&found, d_found, sizeof(int), hipMemcpyDeviceToHost);
+            if (found) {
+                uint64_t tt = 0;
+                (void)hipMemcpy(&tt, d_idx, sizeof(uint64_t), hipMemcpyDeviceToHost);
+                if (tt >= count) tt = count - 1;
+                uint64_t d0 = h_words[3 * tt], d1 = h_words[3 * tt + 1],
+                         d2 = h_words[3 * tt + 2];
+                int len = h_lens[tt];
+                char pw[MAXPW + 2];
+                for (int j = 0; j < len; j++)
+                    pw[j] = (char)(j < 8 ? (d0 >> (8 * j))
+                                  : j < 16 ? (d1 >> (8 * (j - 8)))
+                                           : (d2 >> (8 * (j - 16))));
+                pw[len] = 0;
+                fprintf(stderr, "[+] Contraseña hallada al candidato %llu: %s\n",
+                        desde0 + h_idx[tt] + 1, pw);
+                printf("%s\n", pw);
+                return 0;
+            }
+            probados += count;
+        }
+        struct timespec tn;
+        clock_gettime(CLOCK_MONOTONIC, &tn);
+        if (difftime(tn.tv_sec, tv.tv_sec) >= prog_sec) {
+            tv = tn;
+            double el = difftime(tn.tv_sec, t0.tv_sec);
+            fprintf(stderr, "  %llu candidatos probados durante %02d:%02d:%02d…\n",
+                    probados, (int)(el / 3600), ((int)el / 60) % 60, (int)el % 60);
+        }
+        if (g_senal) {
+            if (resume_file && last_word) {
+                FILE* rf = fopen(resume_file, "w");
+                if (rf) { fprintf(rf, "%s\n", last_word); fclose(rf); }
+            }
+            fprintf(stderr, "[!] Búsqueda interrumpida; punto de reanudación guardado\n");
+            return 130;
+        }
+        if (eof) break;
+    }
+    if (resume_file && last_word) {
+        FILE* rf = fopen(resume_file, "w");
+        if (rf) { fprintf(rf, "%s\n", last_word); fclose(rf); }
+    }
+    fprintf(stderr, "[!] Ninguna de las %llu contraseñas probadas coincide\n", probados);
+    if (largas)
+        fprintf(stderr, "[!] %llu lineas de mas de %d caracteres omitidas "
+                        "(la GPU las no soporta; para claves largas usa el motor CPU)\n",
+                largas, MAXPW);
+    free(line); free(last_word);
+    return 1;
+}
+
 int main(int argc, char** argv) {
     const char* ruta = NULL; const char* cs = NULL;
+    const char* wl = NULL;
     int longitud = 0, comprobar = 0, dni_fmt = 0;
     u192 maxn, desde;
     maxn.v[0] = maxn.v[1] = maxn.v[2] = 0;
@@ -630,16 +827,17 @@ int main(int argc, char** argv) {
             else if (!strcmp(d, "guion-min")) dni_fmt = 4;
             else { fprintf(stderr, "[-] --dni: mayus|min|guion-mayus|guion-min\n"); return 2; }
         }
+        else if (!strcmp(argv[i], "--wl") && i + 1 < argc) wl = argv[++i];
         else if (!strcmp(argv[i], "--comprobar")) comprobar = 1;
-        else { fprintf(stderr, "uso: pkcs12_bf --ruta F [--cs CHARS --longitud N | --dni mayus|min|guion-mayus|guion-min] [--max M] [--desde I] | --comprobar\n"); return 2; }
+        else { fprintf(stderr, "uso: pkcs12_bf --ruta F [--cs CHARS --longitud N | --dni mayus|min|guion-mayus|guion-min | --wl FICHERO|-] [--max M] [--desde I] | --comprobar\n"); return 2; }
     }
     if (dni_fmt && !comprobar) { cs = "0123456789"; longitud = 8; }
-    if (!ruta || (!comprobar && (longitud < 1 || longitud > MAXPW))) {
+    if (!ruta || (!comprobar && !wl && (longitud < 1 || longitud > MAXPW))) {
         fprintf(stderr, "[-] faltan argumentos o longitud fuera de 1-%d\n", MAXPW);
         return 2;
     }
-    int csLen = comprobar ? 0 : (int)strlen(cs);
-    if (!comprobar && (cs == NULL || csLen < 2 || csLen > 255)) {
+    int csLen = (comprobar || wl) ? 0 : (int)strlen(cs);
+    if (!comprobar && !wl && (cs == NULL || csLen < 2 || csLen > 255)) {
         fprintf(stderr, "[-] juego invalido\n"); return 2;
     }
 
@@ -682,6 +880,10 @@ int main(int argc, char** argv) {
         int uw = is256 ? 8 : 5;
         for (int j = 0; j < 8; j++) exph[j] = 0;
         for (int j = 0; j < uw; j++) exph[j] = be32(mac + 4 * j);
+    }
+
+    if (wl) {
+        return run_wl(wl, cv0h, iters, is256, macdata, mdLen, exph, desde, maxn);
     }
 
     /* espacio de busqueda por longitud, en u192: el peor caso del kit

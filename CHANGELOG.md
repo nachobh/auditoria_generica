@@ -3,6 +3,32 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.27.0] - 2026-12-03
+### Añadido
+- **Diccionario por GPU (PKCS#12)**: el kernel HIP acepta `--wl FICHERO|-`
+  (línea a línea, `--desde` salta las ya probadas, `--max` cota el índice
+  global; la línea es el índice, comparable con la ruta CPU; palabras de más
+  de 24 caracteres se omiten con aviso honesto al agotar). En el menú de
+  diccionario de certificados, con terminal y GPU disponibles se pregunta
+  «Motor: 1) CPU 2) GPU»; por CLI, `--modo dictionary --motor gpu` (funciona
+  igual con `--wl all`). El comando de reanudación lleva `--motor gpu`.
+- **Auditorías offline (ficheros, hashes y wifi): elección de motor y punto
+  de reanudación**. Sin `--motor` explícito y en terminal se pregunta
+  «1) GPU (hashcat) 2) CPU (john) 3) auto» (en wifi 22000/16800 no se ofrece
+  john: no sabe leer el hash). Al interrumpir con Ctrl-C se imprime el
+  comando exacto para continuar: `… --desde-trabajo <trabajo>` omite del plan
+  los trabajos anteriores al nombrado (el nombrado se repite entero).
+### Arreglado
+- **Ctrl-C ya no se traga el comando de reanudación**: bash mataba el script
+  al recibir SIGINT mientras el trabajo estaba en primer plano, antes de que
+  el auditor imprimiera la pista. Con el trap global `INT=1` el script
+  sobrevive y la pista sale en diccionario, fuerza bruta, DNI e híbrido
+  (este último además restauraba el trap por defecto al terminar).
+- `probar_clave_dni_cpu` usaba `gen_dni | bucle_cert`: el punto guardado por
+  `CERT_RESUME_FILE` se escribía en el subshell de la tubería y se perdía.
+  Ahora es sustitución de procesos. `gen_dni` además sale en silencio al
+  Ctrl-C (sin traceback de `KeyboardInterrupt`).
+
 ## [1.26.0] - 2026-12-03
 ### Añadido
 - **Utilidades DNI** (menú *Otros* → 9): submenú con **1) Comprobación de
