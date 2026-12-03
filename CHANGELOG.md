@@ -3,6 +3,54 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.26.0] - 2026-12-03
+### Añadido
+- **Utilidades DNI** (menú *Otros* → 9): submenú con **1) Comprobación de
+  DNI** — valida la letra oficial (tabla `TRWAGMYFPDXBNJZSQVHLCKE` sobre
+  `n % 23`) en los cuatro formatos `12345678Z`, `12345678-Z`, `12345678z` y
+  `12345678-z`, distinguiendo letra incorrecta (rc 1) de formato no
+  reconocido (rc 2) — y **2) Generación aleatoria de DNI** (número 0..99 999
+  999 con `secrets`, ocho dígitos con ceros a la izquierda + letra oficial).
+  CLI equivalente: `--tipo dni-utils --modo comprobar --dni X` /
+  `--modo aleatorio [--cantidad N]` (alias corto `--modo dni`: con `--dni`
+  comprueba, sin él genera uno). 5 tests nuevos en `test_extras.py`.
+
+## [1.25.0] - 2026-12-03
+### Añadido
+- **Espacio DNI (opción 6 del menú de certificados)**: recorre los 10⁸ DNIs
+  (`00000000`–`99999999`, letra oficial = tabla `TRWAGMYFPDXBNJZSQVHLCKE` sobre
+  `n % 23`) en cuatro formatos — `00000000T`, `00000000t`, `00000000-T`,
+  `00000000-t` — con motor CPU (`gen_dni` + `cert_bucle`), GPU (kernel HIP con
+  `--dni`) o mixto particionado. El orden de candidatos es idéntico en los tres
+  motores y al del diccionario `wordlists/dni_mayusculas.txt` (10⁸ líneas en
+  orden alfabético), así que índices y tiempos son comparables.
+- **CLI no interactiva del bloque de certificados**: `--tipo cert-crack --modo
+  dictionary|brute-cpu|brute-gpu|brute-both` con `--ruta`, `--wl ruta|all`,
+  `--dni-formato mayus|min|guion-mayus|guion-min` o `--juego/--longitud`,
+  `--ultima-palabra` y `--dry-run`. `--modo NOMBRE` solo reemplaza al modo
+  extra si el nombre es un modo conocido (antes `--modo dictionary` se comía
+  el `--tipo cert-crack`).
+- **Reanudación desde punto guardado**: al interrumpir (Ctrl-C) o agotar el
+  tope `AUDITOR_CERT_MAX` sin resultado, el auditor imprime el comando exacto
+  para continuar con `--ultima-palabra '<último candidato probado>'`; funciona
+  en diccionario (también con `--wl all`: localiza la lista en curso y salta
+  las previas), fuerza bruta por juego/longitud y espacio DNI. El híbrido
+  imprime una pista por motor (GPU→`brute-gpu`, CPU→`brute-cpu`).
+- **Cronómetro en el progreso**: `N candidatos probados durante HH:MM:SS…` y
+  intervalo de refresco reducido en la ruta CPU (primer tick a los 256
+  candidatos, adaptativo después).
+- `run_dni_bench.sh`: comparativa secuencial de los cuatro motores sobre el
+  mismo espacio DNI, con resumen y log `bench_dni_<fecha>.log`. Medido en el
+  `MARTINEZ_GOMEZ…48619515E_v2.pfx` (hallazgo en el candidato 48 619 516):
+  diccionario 331,0 s · CPU 323,4 s (150k c/s) · GPU 53,6 s (907k c/s) ·
+  mixta 101,7 s — en esta APU la mixta vuelve a perder contra la GPU sola
+  (con la CPU al 100 % el reloj de la GPU cae a ~480k c/s; ver v1.21.0).
+### Arreglado
+- `probar_clave_hibrida` en modo DNI: `local cs longitud` sin inicializar con
+  `set -u` vaciaba el cálculo del reparto (`--desde ''`).
+- El generador `gen_dni` imprimía un `BrokenPipeError` al morir el consumidor
+  tras un hallazgo temprano (ahora sale en silencio).
+
 ## [1.24.0] - 2026-12-03
 ### Añadido
 - **Espacios de búsqueda de hasta 192 bits en la ruta GPU**: el índice

@@ -18,10 +18,31 @@ import argparse
 import os
 import subprocess
 import sys
+import time
 from collections import deque
 from concurrent.futures import CancelledError, ProcessPoolExecutor
 
 NOMAC = "nomac"
+
+
+def _hhmmss(seg):
+    seg = int(seg)
+    return f"{seg // 3600:02d}:{seg % 3600 // 60:02d}:{seg % 60:02d}"
+
+
+def _resume(escribir):
+    """Fichero donde dejar el punto de reanudación (env CERT_RESUME_FILE).
+
+    Escribir es una función que recibe el descriptor ya abierto; así el
+    auditor puede reconstruir el comando exacto con --ultima-palabra."""
+    ruta = os.environ.get("CERT_RESUME_FILE")
+    if not ruta:
+        return
+    try:
+        with open(ruta, "w", encoding="utf-8", errors="surrogateescape") as f:
+            escribir(f)
+    except OSError:
+        pass
 
 # OIDs en crudo: RC2-CBC y RC4 (cryptography puede no tener provider legacy
 # para DESCIFRAR → esos ficheros van por verificación MAC-only de libcrypto,
@@ -183,17 +204,18 @@ def verificar(tipo, ruta, clave):
 
 def trabajo(peticion):
     """Se ejecuta en procesos obreros sobre un lote de candidatos.
-    Devuelve (idx_hallada|None, clave|None, probados, error|None)."""
+    Devuelve (idx_hallada|None, clave|None, probados, error|None, base,
+    ultima_clave) — base/ultima_clave permiten el punto de reanudación."""
     tipo, ruta, base, claves = peticion
     for i, clave in enumerate(claves):
         r = verificar(tipo, ruta, clave)
         if r == 0:
-            return base + i, clave, i + 1, None
+            return base + i, clave, i + 1, None, base, clave
         if r == NOMAC:
-            return None, None, i + 1, "nomac"
+            return None, None, i + 1, "nomac", base, clave
         if r == 2:
-            return None, None, i + 1, "formato"
-    return None, None, len(claves), None
+            return None, None, i + 1, "formato", base, clave
+    return None, None, len(claves), None, base, claves[-1] if claves else None
 
 
 def main():
@@ -216,14 +238,25 @@ def main():
         pass
 
     estado = {"probados": 0, "hallada": None, "idx": 0, "error": None,
-              "tope": False}
+              "tope": False, "ultima": None, "t0": time.monotonic(),
+              "visto": 0}
+    # progreso por TIEMPO (no por candidatos): con verificadores lentos
+    # (OpenSSH bcrypt) el umbral fijo de 10 000 tardaba minutos en imprimir
+    # nada, y con los rápidos imprimía 14 líneas por segundo
+    prog_sec = 3.0
+    try:
+        prog_sec = max(0.5, float(os.environ.get("AUDITOR_CERT_PROGRESO_SEC", "3")))
+    except ValueError:
+        pass
 
     def procesar(fut):
         try:
-            idx, clave, n, err = fut.result()
+            idx, clave, n, err, base, ultima = fut.result()
         except CancelledError:
             return
         estado["probados"] += n
+        if ultima is not None:
+            estado["ultima"] = ultima
         if estado["hallada"] is None and estado["error"] is None:
             if idx is not None:
                 estado["hallada"], estado["idx"] = clave, idx
@@ -231,9 +264,10 @@ def main():
                 estado["error"] = err
         n = estado["probados"]
         if estado["hallada"] is None and estado["error"] is None \
-                and n - estado.get("visto", 0) >= 10000:
-            estado["visto"] = n
-            print(f"  {n} candidatos probados…", file=sys.stderr)
+                and time.monotonic() - estado["visto"] >= prog_sec:
+            estado["visto"] = time.monotonic()
+            print(f"  {n} candidatos probados durante "
+                  f"{_hhmmss(time.monotonic() - estado['t0'])}…", file=sys.stderr)
 
     def detenido():
         return (estado["hallada"] is not None or estado["error"] is not None
@@ -252,35 +286,50 @@ def main():
             return 2
     lote_max, ventana = 256, 4 * par
     cola, lote = deque(), []
-    with ProcessPoolExecutor(max_workers=par) as pool:
-        def vaciar_lote():
-            nonlocal lote
-            if lote:
-                cola.append(pool.submit(
-                    trabajo, (args.tipo, args.ruta, gen - len(lote) + 1, lote)))
-                lote = []
-        for line in sys.stdin:
-            clave = line.rstrip("\r\n")
-            if not clave:
-                continue
-            gen += 1
-            if args.max and gen - args.desde > args.max:
-                estado["tope"] = True
-                break
-            lote.append(clave)
-            if len(lote) >= lote_max:
-                vaciar_lote()
-            if len(cola) >= ventana:
-                procesar(cola.popleft())
-                if detenido():
+    senal = {"v": False}
+
+    def _on_term(_s, _f):
+        senal["v"] = True
+    try:
+        import signal
+        signal.signal(signal.SIGTERM, _on_term)
+    except (ValueError, OSError):
+        pass
+    try:
+        with ProcessPoolExecutor(max_workers=par) as pool:
+            def vaciar_lote():
+                nonlocal lote
+                if lote:
+                    cola.append(pool.submit(
+                        trabajo, (args.tipo, args.ruta, gen - len(lote) + 1, lote)))
+                    lote = []
+            for line in sys.stdin:
+                clave = line.rstrip("\r\n")
+                if not clave:
+                    continue
+                gen += 1
+                if args.max and gen - args.desde > args.max:
+                    estado["tope"] = True
                     break
-        if not (estado["hallada"] is not None or estado["error"] is not None):
-            vaciar_lote()
-        if detenido():
-            for f in cola:
-                f.cancel()
-        while cola:
-            procesar(cola.popleft())
+                lote.append(clave)
+                if len(lote) >= lote_max:
+                    vaciar_lote()
+                if len(cola) >= ventana:
+                    procesar(cola.popleft())
+                    if detenido():
+                        break
+                if senal["v"]:
+                    estado["interrumpido"] = True
+                    break
+            if not (estado["hallada"] is not None or estado["error"] is not None):
+                vaciar_lote()
+            if detenido() or senal["v"]:
+                for f in cola:
+                    f.cancel()
+            while cola:
+                procesar(cola.popleft())
+    except KeyboardInterrupt:
+        estado["interrumpido"] = True
 
     if estado["hallada"] is not None:
         print(f"[+] Contraseña hallada al candidato {estado['idx']}: "
@@ -298,6 +347,14 @@ def main():
     if estado["probados"] == 0:
         print("[-] La lista de candidatos está vacía", file=sys.stderr)
         return 2
+    # sin resultado: dejar el punto de reanudación (el auditor lo convierte
+    # en «--ultima-palabra X» para el comando de continuación)
+    if estado["ultima"] is not None:
+        _resume(lambda f: f.write(f"{estado['ultima']}\n"))
+    if estado.get("interrumpido"):
+        print("[!] Búsqueda interrumpida; punto de reanudación guardado",
+              file=sys.stderr)
+        return 1
     if estado["tope"]:
         print(f"[!] Límite de {args.max} intentos alcanzado (ajusta con "
               "AUDITOR_CERT_MAX); sin resultado", file=sys.stderr)

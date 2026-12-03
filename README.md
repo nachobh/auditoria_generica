@@ -1037,6 +1037,51 @@ candidatos: GPU sola 138 s (724k c/s), CPU sola 814 s (123k c/s), híbrida
 ~2200 a ~1200 MHz. En un equipo con GPU discreta la opción 5 sí suma; aquí,
 para PKCS#12, la opción 4 sigue siendo la más rápida.
 
+**Espacio DNI (v1.25.0, opción 6):** submenú que recorre los 10⁸ DNIs
+posibles (`00000000`–`99999999`, letra oficial = tabla `TRWAGMYFPDXBNJZSQVHLCKE`
+sobre `n % 23`) en cuatro formatos — `00000000T`, `00000000t`, `00000000-T`,
+`00000000-t` — y tres motores (CPU, GPU, mixto). El orden de candidatos es el
+mismo en diccionario (`wordlists/dni_mayusculas.txt`, 10⁸ líneas generadas en
+orden alfabético) que en los tres motores de fuerza bruta, así que los tiempos
+y los índices del hallazgo son directamente comparables. `run_dni_bench.sh`
+lanza la comparativa completa y deja resumen + log en `bench_dni_<fecha>.log`.
+
+**CLI y reanudación (v1.25.0):** el bloque de certificados tiene interfaz no
+interactiva, pensada para reanudar tandas largas o automatizarlas:
+
+```
+./auditor_generico.sh --tipo cert-crack --modo dictionary \
+    --ruta cert.pfx --wl wordlists/dni_mayusculas.txt
+./auditor_generico.sh --tipo cert-crack --modo brute-cpu \
+    --ruta cert.pfx --dni-formato mayus --ultima-palabra 07749867V
+```
+
+`--modo` admite `dictionary` (con `--wl ruta|all`), `brute-cpu`, `brute-gpu` y
+`brute-both` (éstos con `--dni-formato mayus|min|guion-mayus|guion-min` o con
+`--juego 1-8 --longitud N`). Cuando una tanda se interrumpe o agota el tope
+sin resultado, el auditor imprime el comando exacto para continuar
+(`… --ultima-palabra '<último candidato probado>'`); con `--wl all` la
+reanudación localiza la palabra en la lista que estaba en curso y salta las
+previas. Los mensajes de progreso incluyen el tiempo transcurrido
+(`14 507 776 candidatos probados durante 00:01:42…`).
+
+### Utilidades DNI (v1.26.0)
+
+En *Otros* → **9) Utilidades DNI**: **1) Comprobación de DNI** — valida la
+letra oficial (resto de dividir los 8 dígitos entre 23, tabla
+`TRWAGMYFPDXBNJZSQVHLCKE`) en los formatos `12345678Z`, `12345678-Z`,
+`12345678z` y `12345678-z`; distingue letra incorrecta (salida 1) de formato
+no reconocido (salida 2) — y **2) Generación aleatoria de DNI** (número entre
+0 y 99 999 999 con `secrets`, ocho dígitos con ceros a la izquierda + su
+letra). CLI equivalente:
+
+```bash
+./auditor_generico.sh --tipo dni-utils --modo comprobar --dni 12345678Z
+./auditor_generico.sh --tipo dni-utils --modo aleatorio --cantidad 3
+./auditor_generico.sh --modo dni --dni 12345678-Z   # alias: comprueba
+./auditor_generico.sh --modo dni                    # alias: genera uno
+```
+
 ### Navaja suiza PHP/OWASP (v1.9.0)
 
 - **`--modo java-audit` / `--modo jvm`**: auditoría local no destructiva de

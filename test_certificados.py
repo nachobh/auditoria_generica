@@ -598,5 +598,101 @@ class GpuTests(unittest.TestCase):
         self.assertIn("Contraseña hallada al candidato 53: 42", salida)
 
 
+class CliCertCrackTests(unittest.TestCase):
+    """CLI --tipo cert-crack (v1.25.0): dictionary/brute-cpu/brute-gpu,
+    reanudación con --ultima-palabra y espacio DNI. CPU-only salvo el test
+    GPU (se salta sin ROCm)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.td = tempfile.TemporaryDirectory()
+        d = Path(cls.td.name)
+        assert sh(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-keyout",
+                   str(d / "k.pem"), "-out", str(d / "c.pem"), "-days", "1",
+                   "-nodes", "-subj", "/CN=test"]).returncode == 0
+        assert sh(["openssl", "pkcs12", "-export", "-inkey", str(d / "k.pem"),
+                   "-in", str(d / "c.pem"), "-out", str(d / "t.p12"),
+                   "-passout", f"pass:{PASS}"]).returncode == 0
+        # 123 % 23 = 8 → letra oficial «P»: DNI 00000123P (índice 123)
+        assert sh(["openssl", "pkcs12", "-export", "-inkey", str(d / "k.pem"),
+                   "-in", str(d / "c.pem"), "-out", str(d / "t_dni.p12"),
+                   "-passout", "pass:00000123P"]).returncode == 0
+        assert sh(["openssl", "pkcs12", "-export", "-inkey", str(d / "k.pem"),
+                   "-in", str(d / "c.pem"), "-out", str(d / "t_dnimin.p12"),
+                   "-passout", "pass:00000123p"]).returncode == 0
+        (d / "wl.txt").write_text(f"mala\notra\n{PASS}\n")
+        cls.d = d
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.td.cleanup()
+
+    def cli(self, *args, env=None, timeout=120):
+        with tempfile.TemporaryDirectory() as estado:
+            entorno = dict(os.environ, XDG_STATE_HOME=estado, **(env or {}))
+            return subprocess.run(
+                ["bash", str(AUDITOR), "--tipo", "cert-crack",
+                 *[str(a) for a in args]],
+                capture_output=True, text=True, timeout=timeout, env=entorno)
+
+    def test_cli_dictionary_hallada(self):
+        r = self.cli("--modo", "dictionary", "--ruta", self.d / "t.p12",
+                     "--wl", self.d / "wl.txt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"Contraseña hallada al candidato 3: {PASS}",
+                      r.stdout + r.stderr)
+
+    def test_cli_tope_imprime_comando_de_reanudacion(self):
+        r = self.cli("--modo", "dictionary", "--ruta", self.d / "t.p12",
+                     "--wl", self.d / "wl.txt", env={"AUDITOR_CERT_MAX": "2"})
+        salida = r.stdout + r.stderr
+        self.assertIn("Límite de 2 intentos alcanzado", salida)
+        self.assertIn("--ultima-palabra 'otra'", salida)
+
+    def test_cli_reanuda_tras_ultima_palabra(self):
+        r = self.cli("--modo", "dictionary", "--ruta", self.d / "t.p12",
+                     "--wl", self.d / "wl.txt", "--ultima-palabra", "otra")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        salida = r.stdout + r.stderr
+        self.assertIn("Reanudando tras la línea 2", salida)
+        # el índice sigue siendo el GLOBAL: candidato 3, no 1
+        self.assertIn(f"Contraseña hallada al candidato 3: {PASS}", salida)
+
+    def test_cli_dni_cpu_reanuda(self):
+        r = self.cli("--modo", "brute-cpu", "--ruta", self.d / "t_dni.p12",
+                     "--dni-formato", "mayus", "--ultima-palabra", "00000100T")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        salida = r.stdout + r.stderr
+        self.assertIn("Reanudando desde el índice 101", salida)
+        self.assertIn("Contraseña hallada al candidato 124: 00000123P", salida)
+
+    def test_cli_dni_cpu_formato_min(self):
+        r = self.cli("--modo", "brute-cpu", "--ruta", self.d / "t_dnimin.p12",
+                     "--dni-formato", "min")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Contraseña hallada al candidato 124: 00000123p",
+                      r.stdout + r.stderr)
+
+    def test_cli_uso_incorrecto_rc2(self):
+        self.assertEqual(self.cli("--modo", "no-existe",
+                                  "--ruta", self.d / "t.p12").returncode, 2)
+        self.assertEqual(self.cli("--modo", "dictionary",
+                                  "--ruta", self.d / "t.p12").returncode, 2)
+        self.assertEqual(self.cli(
+            "--modo", "brute-cpu", "--ruta", self.d / "t.p12",
+            "--dni-formato", "koreano").returncode, 2)
+
+    def test_cli_gpu_dni_reanuda(self):
+        bin_gpu = gpu_binario()
+        if not bin_gpu:
+            self.skipTest("motor GPU no disponible")
+        r = self.cli("--modo", "brute-gpu", "--ruta", self.d / "t_dni.p12",
+                     "--dni-formato", "mayus", "--ultima-palabra", "00000100T",
+                     env={"AUDITOR_GPU_CRACK": bin_gpu})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Contraseña hallada al candidato 124: 00000123P",
+                      r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
