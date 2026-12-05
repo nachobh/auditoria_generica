@@ -626,6 +626,25 @@ class GpuTests(unittest.TestCase):
         salida = r.stdout + r.stderr
         self.assertIn("--motor gpu --ultima-palabra 'mala2'", salida)
 
+    def test_cli_brute_gpu_juego8_no_cae_a_menu(self):
+        # regresión v1.27.1: «%&» del juego 8 truncaba _juego_a_cs (printf sin
+        # «%s» → «falta --juego») y la CLI no pasaba cs/longitud a la GPU
+        # (caía al menú interactivo). Con tope 5 el hint debe decir
+        # AUDITOR_CERT_MAX=0 (la cota GPU es de índice: repetirla sería no-op).
+        with tempfile.TemporaryDirectory() as estado:
+            r = subprocess.run(
+                ["bash", str(AUDITOR), "--tipo", "cert-crack", "--modo",
+                 "brute-gpu", "--ruta", str(self.d / "t42.p12"), "--juego",
+                 "8", "--longitud", "1"],
+                capture_output=True, text=True, timeout=120,
+                env=dict(os.environ, XDG_STATE_HOME=estado,
+                         AUDITOR_GPU_CRACK=self.bin, AUDITOR_CERT_MAX="5"))
+        salida = r.stdout + r.stderr
+        self.assertNotIn("falta --juego", salida)
+        self.assertNotIn("símbolos", salida)  # no cayó al menú de juegos
+        self.assertIn("AUDITOR_CERT_MAX=0", salida)
+        self.assertIn("--juego 8 --longitud 1", salida)
+
     def test_menu_hibrido_gpu_incompatible_cubre_cpu_completo(self):
         # PBMAC1: la GPU no puede; la criba previa debe dar el espacio
         # COMPLETO a la CPU (no solo el 16 %) y hallar «42» (candidato 53)

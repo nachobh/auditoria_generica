@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.27.0"
+VERSION="1.27.1"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -1763,9 +1763,12 @@ cert_verificar(){
 
 hint_reanudar(){
   # imprime el comando de continuación usando el punto que dejó el motor
-  # (CERT_REANUDA lo rellena bucle_cert / los lanzadores GPU)
+  # (CERT_REANUDA lo rellena bucle_cert / los lanzadores GPU). En los
+  # lanzadores GPU --max cota el ÍNDICE global (no los intentos de esta
+  # tanda como en CPU): si el tope se agotó, repetir el mismo AUDITOR_CERT_MAX
+  # sería un no-op y CERT_HINT_MAX=0 imprime el comando que sí avanza.
   [ -n "${CERT_REANUDA:-}" ] || return 0
-  info "Continúa la búsqueda con: AUDITOR_CERT_MAX=$CERT_MAX_INTENTOS $SCRIPT_DIR/auditor_generico.sh --tipo cert-crack $1 --ultima-palabra '$CERT_REANUDA'"
+  info "Continúa la búsqueda con: AUDITOR_CERT_MAX=${CERT_HINT_MAX-$CERT_MAX_INTENTOS} $SCRIPT_DIR/auditor_generico.sh --tipo cert-crack $1 --ultima-palabra '$CERT_REANUDA'"
 }
 
 _decode_idx_bf(){
@@ -1791,15 +1794,17 @@ PY
 }
 
 _juego_a_cs(){
+  # «%s» obligatorio: el juego 8 contiene «%&» y printf lo tomaría como
+  # especificador de formato (truncaba el juego y rompía la reanudación)
   case "${1:-}" in
-    1) printf '0123456789';;
-    2) printf 'abcdefghijklmnopqrstuvwxyz';;
-    3) printf 'abcdefghijklmnopqrstuvwxyz0123456789';;
-    4) printf 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';;
-    5) printf 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';;
-    6) printf 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';;
-    7) printf 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';;
-    8) printf 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 !"#$%&()*+,-./:;<=>?@[]^_{|}~';;
+    1) printf '%s' '0123456789';;
+    2) printf '%s' 'abcdefghijklmnopqrstuvwxyz';;
+    3) printf '%s' 'abcdefghijklmnopqrstuvwxyz0123456789';;
+    4) printf '%s' 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';;
+    5) printf '%s' 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';;
+    6) printf '%s' 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';;
+    7) printf '%s' 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';;
+    8) printf '%s' 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 !"#$%&()*+,-./:;<=>?@[]^_{|}~';;
     *) return 1;;
   esac
 }
@@ -1919,7 +1924,7 @@ bucle_cert_gpu_wl(){
   # comparable con la ruta CPU. Deja CERT_REANUDA como bucle_cert.
   local ruta=$1 wl=$2 desde=${3:-0} bin rf rc
   bin=$(bin_gpu) || return 2
-  CERT_REANUDA=
+  CERT_REANUDA= CERT_HINT_MAX=
   rf=$(mktemp)
   if [ "$wl" = - ]; then
     CERT_RESUME_FILE="$rf" "$bin" --ruta "$ruta" --wl - \
@@ -1931,6 +1936,9 @@ bucle_cert_gpu_wl(){
   rc=$?
   CERT_REANUDA=$(head -n1 "$rf" 2>/dev/null)
   rm -f "$rf"
+  # rc==1 con tope = el índice llegó a la cota (una interrupción sale con
+  # señal, no con 1): reanudar con el mismo tope sería un rango vacío
+  [ "$rc" = 1 ] && [ "$CERT_MAX_INTENTOS" != 0 ] && CERT_HINT_MAX=0 || CERT_HINT_MAX=
   return $rc
 }
 
@@ -1941,7 +1949,7 @@ bucle_cert(){
   # $3 = desplazamiento de índice global (reanudación / modo híbrido); deja
   # en CERT_REANUDA la última palabra probada si el motor se quedó sin éxito.
   local tipo=$1 ruta=$2 desde=${3:-0} clave rc rf
-  CERT_REANUDA=
+  CERT_REANUDA= CERT_HINT_MAX=
   rf=$(mktemp)
   clave=$(CERT_RESUME_FILE="$rf" python3 "$SCRIPT_DIR/cert_bucle.py" --tipo "$tipo" --ruta "$ruta" \
           --max "$CERT_MAX_INTENTOS" --desde "$desde" --par "${AUDITOR_CERT_PAR:-$(nproc)}")
@@ -2212,8 +2220,9 @@ bin_gpu(){
 probar_clave_gpu(){
   # Fuerza bruta PKCS#12 en GPU (kernel HIP: MAC-only, mismo orden de
   # candidatos que la ruta CPU). $3 = formato DNI (espacio DNI en vez de
-  # juego/longitud), $4 = --ultima-palabra para reanudar.
-  local tipo=$1 ruta=$2 bin cs longitud dnifmt=${3:-} ultima=${4:-} desde=0 rf rc j
+  # juego/longitud), $4 = --ultima-palabra para reanudar, $5/$6 = cs y
+  # longitud ya resueltas por la CLI (sin ellas se pregunta en el menú).
+  local tipo=$1 ruta=$2 bin dnifmt=${3:-} ultima=${4:-} cs=${5:-} longitud=${6:-} desde=0 rf rc j
   if [ "$tipo" != "pkcs12" ]; then
     err 'la ruta GPU sólo cubre PKCS#12 (.p12/.pfx); para los demás tipos usa la fuerza bruta de CPU'
     return 0
@@ -2227,8 +2236,10 @@ probar_clave_gpu(){
       desde=$(_dni_desde "$ultima") || { err 'la última palabra no es un DNI válido; no se puede reanudar'; return 2; }
     fi
   else
-    preguntar_juego_bruta || return 0
-    cs=$CS_BF; longitud=$LONG_BF
+    if [ -z "$cs" ] || [ -z "$longitud" ]; then
+      preguntar_juego_bruta || return 0
+      cs=$CS_BF; longitud=$LONG_BF
+    fi
     args+=(--cs "$cs" --longitud "$longitud")
     if [ -n "$ultima" ]; then
       desde=$(_decode_idx_bf "$cs" "$longitud" "$ultima") \
@@ -2242,6 +2253,8 @@ probar_clave_gpu(){
   rc=$?
   CERT_REANUDA=$(head -n1 "$rf" 2>/dev/null)
   rm -f "$rf"
+  CERT_HINT_MAX=
+  [ "$rc" = 1 ] && [ "$CERT_MAX_INTENTOS" != 0 ] && CERT_HINT_MAX=0
   if [ "$rc" != 0 ] && [ -n "$CERT_REANUDA" ]; then
     if [ -n "$dnifmt" ]; then
       hint_reanudar "--modo brute-gpu --ruta '$ruta' --dni-formato $dnifmt"
@@ -2279,15 +2292,19 @@ probar_clave_hibrida(){
   # agotan a la vez. El primero que halla mata al otro; el índice reportado
   # es global y comparable con las opciones 3 y 4.
   local tipo=$1 ruta=$2 bin cs= longitud= total x gpu_d cpu_d pid_g pid_c rc_g= rc_c= rc
-  local dnifmt=${3:-} _hib_int=0
+  local dnifmt=${3:-} cs_cli=${4:-} long_cli=${5:-} _hib_int=0
   if [ "$tipo" != "pkcs12" ]; then
     err 'la ruta CPU+GPU sólo cubre PKCS#12 (.p12/.pfx); para los demás tipos usa la fuerza bruta de CPU'
     return 0
   fi
   bin=$(bin_gpu) || return 0
   if [ -z "$dnifmt" ]; then
-    preguntar_juego_bruta || return 0
-    cs=$CS_BF; longitud=$LONG_BF
+    if [ -n "$cs_cli" ] && [ -n "$long_cli" ]; then
+      cs=$cs_cli; longitud=$long_cli
+    else
+      preguntar_juego_bruta || return 0
+      cs=$CS_BF; longitud=$LONG_BF
+    fi
   fi
   read -r total x x1 < <(python3 - "$cs" "$longitud" "$CERT_MAX_INTENTOS" "$dnifmt" <<'PY'
 import sys
@@ -3148,8 +3165,8 @@ cert_crack_cli(){
           else
             probar_clave_bruta "$tipo" "$ruta" "$cs" "$long" "$ultima"
           fi;;
-        brute-gpu) probar_clave_gpu "$tipo" "$ruta" "$dnifmt" "$ultima";;
-        brute-both) probar_clave_hibrida "$tipo" "$ruta" "$dnifmt";;
+        brute-gpu) probar_clave_gpu "$tipo" "$ruta" "$dnifmt" "$ultima" "$cs" "$long";;
+        brute-both) probar_clave_hibrida "$tipo" "$ruta" "$dnifmt" "$cs" "$long";;
       esac;;
     *) err '--modo: dictionary|brute-cpu|brute-gpu|brute-both'; return 2;;
   esac
