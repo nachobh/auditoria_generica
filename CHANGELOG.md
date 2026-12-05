@@ -3,6 +3,22 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.27.1] - 2026-12-03
+### Arreglado
+- **La reanudación de fuerza bruta GPU con `--juego 8` no arrancaba**:
+  `_juego_a_cs` imprimía el juego con `printf '…%&…'` sin `'%s'`; bash
+  tomaba `%&` como especificador de formato, truncaba el juego y la CLI
+  respondía «falta --juego» al reejecutar el comando impreso tras el Ctrl-C.
+- **`--modo brute-gpu|brute-both --juego N --longitud M` caía al menú
+  interactivo**: la CLI validaba juego/longitud pero no se los pasaba a
+  `probar_clave_gpu`/`probar_clave_hibrida`, que volvían a preguntar (con
+  stdin cerrado, la búsqueda no llegaba a empezar).
+- **Hint de reanudación inútil al agotar el tope en GPU**: `--max` cota el
+  índice global en los lanzadores GPU (en CPU cuenta los intentos de la
+  tanda), así que repetir el `AUDITOR_CERT_MAX` del hint tras agotarlo daba
+  «Rango vacio». El hint imprime ahora `AUDITOR_CERT_MAX=0` cuando la cota
+  quedó agotada (si la búsqueda se interrumpió antes del tope, se conserva).
+
 ## [1.27.0] - 2026-12-03
 ### Añadido
 - **Diccionario por GPU (PKCS#12)**: el kernel HIP acepta `--wl FICHERO|-`
