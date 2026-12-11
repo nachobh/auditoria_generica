@@ -3,6 +3,29 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.28.0] - 2026-12-11
+### Añadido
+- **OSINT de URLs (`osint_url.sh`, Otros → OSINT, `--tipo osint`)**:
+  investigación de infraestructura de una URL (caso típico: phishing por
+  enlace acortado). Cadena de redirecciones saltando uno a uno con las
+  cabeceras de cada salto (Server, X-ServerIndex, Via, cookies), certificado
+  TLS (emisor y caducidad), DNS completo (A/AAAA/CNAME/NS/TXT), rDNS y RDAP
+  de cada IP contactada (red, dueño, contacto abuse — incluida la IP real
+  tras un CDN vía `remote_ip`), RDAP del dominio (registrar, alta,
+  caducidad, aviso si el dominio tiene menos de 90 días), título y marcas
+  bancarias/teleco de la página final, y opcionalmente ping y traceroute
+  (`--todo`). Resumen final con la cadena y las IPs; avisa cuando la última
+  IP es de Cloudflare (hosting original oculto tras el proxy). Sin binario
+  `whois` ni APIs con cuenta: RDAP JSON vía `rdap.org`.
+- **Privacidad (`--privado`)**: `directo` (por defecto), `doh` (DNS cifrado
+  por DNS-over-HTTPS, Cloudflare con Quad9 de reserva: el ISP no ve las
+  consultas) y `tor` (HTTP y RDAP por el SOCKS5 de Tor 127.0.0.1:9050: el
+  destino no ve tu IP; ping y traza se desactivan porque ICMP/UDP no pasan
+  por Tor; exige Tor escuchando o error honesto).
+- 4 tests (`OsintUrlTests`): dry-run sin red, uso incorrecto, cadena de
+  redirecciones contra servidor HTTP local (X-ServerIndex incluido) y
+  navegación del menú.
+
 ## [1.27.1] - 2026-12-03
 ### Arreglado
 - **La reanudación de fuerza bruta GPU con `--juego 8` no arrancaba**:

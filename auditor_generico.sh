@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.27.1"
+VERSION="1.28.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -137,6 +137,7 @@ alias_modo(){
     owasp) printf 'web-owasp';;
     ssh) printf 'ssh-brute';;
     dni) printf 'dni-utils';;
+    osint-url|url-osint) printf 'osint';;
     ftp) printf 'ftp-brute';;
     cred) printf 'cred-scan';;
     captura) printf 'captura-wifi';;
@@ -147,7 +148,7 @@ alias_modo(){
 es_modo_extra(){
   case "$(alias_modo "$1")" in
     web-login|web-sqli|web-basic|zip-conocido|pdf-permisos|wifi-wps-pin|wifi-pmkid|wifi-deauth|wifi-wps-scan|wifi-monitor|wifi-reset|wifi-mac|live-scan|wifi-escanear|wifi-wpsplinter|wpsplinter-probar|firmware-yara|wifi-wep|wifi-wpa3|wifi-evil-twin|wifi-evil-capture|wifi-enterprise|wifi-krack|wps-pins|ble-recon|sdr-check|php-audit|php-checklist|php-cve|php-static|web-owasp|node2shell|litellm-check|java-audit|sshole|mitm-arp|ssh-brute|ftp-brute|cred-scan|wasm) return 0;;
-    captura-wifi|captura-wps|reaver-largo|mascara-larga|variantes|demo|test|cert-crack|dni-utils) return 0;;
+    captura-wifi|captura-wps|reaver-largo|mascara-larga|variantes|demo|test|cert-crack|dni-utils|osint) return 0;;
     *) return 1;;
   esac
 }
@@ -168,6 +169,15 @@ Tipos (--tipo):
   dni-utils   utilidades DNI por CLI: --modo comprobar --dni 12345678Z
               (acepta 12345678Z/-Z/z/-z) o --modo aleatorio
               [--cantidad N]; alias corto: --modo dni
+  osint       análisis de infraestructura de una URL (phishing/OSINT):
+              --url 'https://…' [--privado directo|doh|tor] [--todo]
+              [--max-saltos N] [--dry-run]; cadena de redirecciones con
+              cabeceras (Server, X-ServerIndex, Via, cookies), certificado
+              TLS, DNS/rDNS, RDAP de IPs (dueño/abuse) y del dominio
+              (registrar, alta, caducidad), título y marcas de la página
+              final; --todo añade ping y traceroute. --privado doh cifra las
+              consultas DNS (Quad9); --privado tor saca HTTP y RDAP por Tor
+              (el destino no ve tu IP; ping y traza se desactivan)
   archivo  fichero cifrado (rar/zip/7z/pdf/keepass, autodetecta)
   office   doc/xls/ppt y variantes office (docx/xlsx/pptx/odt...)
   wifi     captura .cap/.pcap/.hccapx o hash .22000
@@ -2588,6 +2598,19 @@ menu_web(){
   done
 }
 
+menu_osint_url(){
+  # Otros → OSINT: análisis de URL (phishing). Delega en osint_url.sh.
+  local url priv extra
+  url=$(preguntar 'URL o dominio a analizar (ej. https://bito.li/ELV2Z)' '') || return 0
+  [ -n "$url" ] || return 0
+  priv=$(preguntar 'Privacidad: 1) directo 2) DNS cifrado (DoH) 3) Tor (el destino no ve tu IP)' 1) || priv=1
+  case "$priv" in 2) priv=doh;; 3) priv=tor;; *) priv=directo;; esac
+  extra=$(preguntar '¿Incluir ping y traceroute (más lento)? 1) sí 2) no' 2) || extra=2
+  local -a args=()
+  [ "$extra" = 1 ] && args=(--todo)
+  bash "$SCRIPT_DIR/osint_url.sh" "$url" --privado "$priv" "${args[@]}"
+}
+
 menu_dni_utilidades(){
   # submenú nativo (sin objetivo ni red): comprobación de la letra oficial
   # y generación aleatoria. CLI equivalente: --tipo dni-utils.
@@ -2623,11 +2646,14 @@ menu_otros(){
   while true; do
     printf '\n=== Otros ===\n'
     for ((i=0; i<${#nombres[@]}; i++)); do printf '  %d) %s\n' "$((i+1))" "${nombres[$i]}"; done
-    printf '  %d) Utilidades DNI (comprobación y aleatorio)\n  0) Volver\n' "$((${#nombres[@]}+1))"
+    printf '  %d) Utilidades DNI (comprobación y aleatorio)\n' "$((${#nombres[@]}+1))"
+    printf '  %d) OSINT: análisis de URL / dominio (phishing)\n  0) Volver\n' "$((${#nombres[@]}+2))"
     opcion=$(preguntar 'Auditoría' 0)
     [ "$opcion" = 0 ] && return 0
     if [ "$opcion" = "$((${#nombres[@]}+1))" ]; then
       ( set +x +a; menu_dni_utilidades )
+    elif [ "$opcion" = "$((${#nombres[@]}+2))" ]; then
+      ( set +x +a; menu_osint_url )
     elif [[ "$opcion" =~ ^[1-9][0-9]*$ ]] && [ "$opcion" -le "${#ids[@]}" ]; then
       ejecutar_ronda "${ids[$((opcion-1))]}"
     else
@@ -3236,6 +3262,10 @@ despachar_extra(){
     local -a re=()
     [ -n "$modo_val" ] && re=(--modo "$modo_val")
     cert_crack_cli "${re[@]}" "${restantes[@]}"
+    exit $?
+  fi
+  if [ "$tipo" = osint ]; then
+    bash "$SCRIPT_DIR/osint_url.sh" "${restantes[@]}"
     exit $?
   fi
   if [ "$tipo" = dni-utils ]; then
