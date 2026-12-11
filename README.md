@@ -35,6 +35,7 @@ kit-auditoria-claves/
 ├── run_captura_wifi_wps.sh      observación WPS y captura breve de evidencia
 ├── run_reaver_largo.sh          ataque WPS PIN prolongado con reintentos
 ├── run_mascara_larga.sh         máscaras largas (10-12) reanudables con hashcat
+├── osint_url.sh                 análisis de infraestructura de una URL (phishing)
 ├── third_party/broadcom-wps/    fingerprinter WPSplinter (Quentin Kaiser, MIT)
 ├── extras_wifi.py               WPS PIN, PMKID, inyección deauth y escaneo WPS acotados
 ├── extras_mitm.py               envenenamiento ARP acotado con bettercap (red propia)
@@ -1099,6 +1100,44 @@ letra). CLI equivalente:
 ./auditor_generico.sh --modo dni --dni 12345678-Z   # alias: comprueba
 ./auditor_generico.sh --modo dni                    # alias: genera uno
 ```
+
+### OSINT de URLs: análisis de phishing (v1.28.0)
+
+En *Otros* → **10) OSINT: análisis de URL / dominio (phishing)** o por CLI
+con `--tipo osint`. Dado un enlace (típicamente acortado en un SMS de
+phishing), reconstruye la infraestructura sin binario `whois` ni APIs con
+cuenta (RDAP JSON vía `rdap.org`):
+
+- **Cadena de redirecciones** siguiendo un salto cada vez y mostrando por el
+  camino las cabeceras que delatan hosting (`Server`, `X-ServerIndex`,
+  `Via`) y cookies de sesión.
+- **Certificado TLS** de la página final (emisor y caducidad — Let's Encrypt
+  de hoy para un banco de siempre es señal).
+- **DNS** completo (A/AAAA/CNAME/NS/TXT), **rDNS** y **RDAP de cada IP**
+  contactada: red, dueño y contacto `abuse` — incluida la IP real detrás de
+  un CDN (se lee `remote_ip` de la conexión, no sólo el DNS).
+- **RDAP del dominio**: registrar, fecha de alta y caducidad; avisa si el
+  dominio tiene menos de 90 días.
+- **Título y marcas** (bancos, telecos, AEAT…) de la página final.
+- Opcional (`--todo`): ping y traceroute.
+
+Privacidad (`--privado`): `directo` (defecto — el destino ve tu IP), `doh`
+(DNS cifrado con Cloudflare y Quad9 de reserva: tu ISP no ve las consultas)
+y `tor` (HTTP y RDAP salen por el SOCKS5 de Tor en 127.0.0.1:9050: el
+destino ve la salida de Tor, no tu IP; ping y traza se desactivan porque
+ICMP/UDP no pasan por Tor).
+
+```bash
+./auditor_generico.sh --tipo osint --url 'https://bito.li/ELV2Z'
+./auditor_generico.sh --tipo osint --url 'http://rubioledesma.com' --todo
+./osint_url.sh https://ejemplo.com --privado doh --max-saltos 6
+./osint_url.sh https://ejemplo.com --privado tor --dry-run   # plan sin red
+```
+
+Salidas: 0 análisis completado (los pasos que fallan se avisan uno a uno), 2 error
+de uso, 3 URL inalcanzable. El resumen final avisa cuando la última IP
+contactada es de Cloudflare: el hosting original queda oculto tras el proxy
+y habrá que tirar de historial DNS (SecurityTrails et al.) para más.
 
 ### Navaja suiza PHP/OWASP (v1.9.0)
 

@@ -618,5 +618,81 @@ class DniUtilsTests(unittest.TestCase):
         self.assertRegex(salida, r"DNI aleatorio: \d{8}[TRWAGMYFPDXBNJZSQVHLCKE]")
 
 
+class OsintUrlTests(unittest.TestCase):
+    """OSINT URL (v1.28.0): osint_url.sh, CLI --tipo osint y entrada de menú
+    Otros → OSINT. La prueba de red usa un servidor local: sin exterior."""
+
+    def cli(self, *args):
+        with tempfile.TemporaryDirectory() as estado:
+            entorno = dict(os.environ, XDG_STATE_HOME=estado)
+            return subprocess.run(["bash", str(AUDITOR), *args],
+                                  capture_output=True, text=True,
+                                  timeout=60, env=entorno)
+
+    def test_osint_dry_run_sin_red(self):
+        r = self.cli("--tipo", "osint", "--url", "https://bito.li/ELV2Z",
+                     "--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Plan para https://bito.li/ELV2Z", r.stdout)
+        self.assertIn("privado: directo", r.stdout)
+
+    def test_osint_sin_url_rc2(self):
+        r = self.cli("--tipo", "osint")
+        self.assertEqual(r.returncode, 2, r.stdout)
+
+    def test_osint_cadena_local(self):
+        # cadena local /a → 302 → /b → 200 con título; en IP reservada los
+        # pasos DNS y RDAP se omiten con aviso honesto, no con error
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import threading
+
+        class Redir(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/a":
+                    self.send_response(302)
+                    self.send_header("Location", "/b")
+                    self.send_header("X-ServerIndex", "test007")
+                    self.end_headers()
+                elif self.path == "/b":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"<title>Pagina final</title>")
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        srv = HTTPServer(("127.0.0.1", 0), Redir)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            r = subprocess.run(
+                ["bash", str(Path(__file__).with_name("osint_url.sh")),
+                 f"http://127.0.0.1:{srv.server_port}/a"],
+                capture_output=True, text=True, timeout=60)
+        finally:
+            srv.shutdown()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        salida = r.stdout + r.stderr
+        self.assertIn("→ 302", salida)
+        self.assertIn("x-server-index=test007", salida)
+        self.assertIn("título de la página final: Pagina final", salida)
+        self.assertIn("local/reservada", salida)
+
+    def test_osint_menu_entrada(self):
+        # grupo 4 (Otros) → 10 (OSINT) → URL en puerto cerrado → sin respuesta
+        # (conexión rechazada) → volver ×3
+        with tempfile.TemporaryDirectory() as estado:
+            entorno = dict(os.environ, XDG_STATE_HOME=estado)
+            r = subprocess.run(["bash", str(AUDITOR)],
+                               input="4\n10\nhttp://127.0.0.1:9/x\n1\n2\n"
+                                     "0\n0\n0\n",
+                               capture_output=True, text=True, timeout=60,
+                               env=entorno)
+        self.assertIn("OSINT: análisis de URL", r.stdout)
+        self.assertIn("conexión rechazada", r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
