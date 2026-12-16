@@ -500,7 +500,14 @@ def desactivar_monitor(interfaz):
         subprocess.run([iw, "dev", interfaz, "set", "type", "managed"],
                        capture_output=True, timeout=10, check=False)
         subprocess.run([ip, "link", "set", interfaz, "up"], check=False, timeout=10)
-    base = interfaz[:-3] if interfaz.endswith("mon") else interfaz
+    base = interfaz
+    if interfaz.endswith("mon"):
+        # la base gestionada solo es la interfaz sin el sufijo «mon» si esa
+        # base existe de verdad como WiFi (una gestionada legítima llamada
+        # p. ej. «mimon» no debe confundirse con «mi»)
+        candidato = interfaz[:-3]
+        if candidato in _interfaces_wifi():
+            base = candidato
     nmcli = shutil.which("nmcli")
     if nmcli:
         # airmon-ng check kill se llevó NetworkManager por delante: si está
@@ -546,15 +553,41 @@ def wifi_monitor(interfaz, accion, forzar=False, seco=False):
         raise ValueError("requiere sudo")
     if accion == "activar":
         monitor = activar_monitor(interfaz, forzar)
+        # línea máquina-legible (estilo ARTEFACTO=): el ciclo diferido del
+        # bash necesita el nombre REAL de la monitora, que decide airmon-ng
+        print(f"MONITOR={monitor}")
         print(f"{monitor} en modo monitor. Úsala tal cual en wifi-escanear/"
               f"wifi-wps-scan/wifi-wps-pin/wifi-pmkid/wifi-deauth/wifi-wpsplinter; "
               f"cuando termines, desactívala con --tipo monitor --interfaz {monitor} "
               f"--accion desactivar")
         return 0
     base = desactivar_monitor(interfaz)
-    print(f"Modo monitor desactivado. Si {base} no recupera red sola, reconéctate "
-          "manualmente (nmcli/NetworkManager o tu gestor habitual)")
-    return 0
+    # no afirmar éxito a ciegas: verificar el modo final de la base Y que la
+    # interfaz original no siga en monitor (con airmon-ng la monitora
+    # <base>mon desaparece; si persiste, la restauración es falsa aunque
+    # exista otra gestionada con el nombre recortado)
+    modo = _modo_interfaz(base)
+    modo_orig = modo if interfaz == base else _modo_interfaz(interfaz)
+    if modo == "monitor" or modo_orig == "monitor":
+        sigue = base if modo == "monitor" else interfaz
+        print(f"AVISO: {sigue} sigue en modo monitor: la restauración NO se "
+              f"completó; reintenta --accion desactivar o usa wifi-reset")
+        return 3
+    recon = ("se ha pedido a NetworkManager que la reconecte"
+             if shutil.which("nmcli")
+             else "sin 'nmcli' NO se ha podido pedir la reconexión")
+    if modo == "managed":
+        print(f"Modo monitor desactivado: {base} vuelve a gestionada y {recon}; "
+              f"si aun así no tienes red, reconéctate a mano "
+              f"(nmcli device connect {base})")
+        return 0
+    # ni monitor ni gestionada confirmada (iw ausente, interfaz desaparecida
+    # o consulta fallida): restauración NO verificada → inconcluyente
+    print(f"Modo monitor desactivado, pero no se puede confirmar el modo final "
+          f"de {base} (falta 'iw' o la interfaz ha cambiado de nombre): "
+          f"{recon} SIN verificar; si no hay red, reconéctate a mano "
+          f"(nmcli device connect {base})")
+    return 3
 
 
 def wifi_reset(interfaz=None, con_driver=False, seco=False):

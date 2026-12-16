@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.28.0"
+VERSION="1.29.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -196,6 +196,12 @@ Tipos (--tipo):
                 fabricante/modelo vía WPS o MAC, aviso si coincide con
                 la lista pública de marcas citadas en WPSplinter)
   wifi-monitor  activa/desactiva modo monitor en una interfaz WiFi propia
+                (en los modos WiFi de monitor, el menú acepta «retrasar» o
+                «retrasar:<interfaz>» y la CLI «--interfaz retrasar»: el
+                monitor se activa SOLO durante la prueba, en un ciclo
+                desasado que lo desactiva y reconecta WiFi al terminar,
+                aunque la prueba tumbe el propio SSH; tope
+                AUDITOR_MON_DIFERIDO_MAXS s, logs en monitor_diferido/)
   wifi-mac      cambia/randomiza la MAC de la interfaz (--mac AA:..|random)
                 o la restaura de fábrica (--restaurar)
   live-scan     escaneo vivo por emanación con watch+nmcli (sin monitor;
@@ -1485,18 +1491,164 @@ activar_monitor_aqui(){
   printf '%s' "${OBJ_MON:-$base}"
 }
 
+mon_base_por_defecto(){
+  # interfaz WiFi sobre la que armar el monitor diferido, en orden:
+  # AUDITOR_MON_BASE (tests/forzar) > base de la monitora en memoria >
+  # ruta por defecto wireless > primera wireless. Con dos adaptadores el
+  # usuario fuerza el bueno con «retrasar:<interfaz>».
+  local b
+  if [ -n "${AUDITOR_MON_BASE:-}" ]; then printf '%s' "$AUDITOR_MON_BASE"; return 0; fi
+  if [ -n "$OBJ_MON" ]; then
+    b=${OBJ_MON%mon}
+    [ -e "/sys/class/net/$b/wireless" ] && { printf '%s' "$b"; return 0; }
+  fi
+  b=$(ip -o route show default 2>/dev/null \
+      | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}' | head -1)
+  if [ -n "$b" ] && [ -e "/sys/class/net/$b/wireless" ]; then printf '%s' "$b"; return 0; fi
+  b=$(ls -d /sys/class/net/*/wireless 2>/dev/null \
+      | sed 's|/sys/class/net/||;s|/wireless||' | head -1)
+  [ -n "$b" ] && { printf '%s' "$b"; return 0; }
+  return 1
+}
+
+mon_retrasar_marcar(){
+  # «retrasar» / «retrasar:<iface>» en preguntar_interfaz_mon: NO toca el
+  # hardware; devuelve el centinela @retrasar@<base> y la prueba real lo
+  # ejecutará en el ciclo desasado (activar -> prueba -> desactivar+reconectar)
+  local r=$1 base=
+  case "$r" in
+    retrasar:*)
+      base=${r#retrasar:}
+      if [ ! -e "/sys/class/net/$base/wireless" ]; then
+        err "«$base» no es una interfaz WiFi en /sys/class/net"; return 2
+      fi
+      ;;
+    *)
+      base=$(mon_base_por_defecto) \
+        || { err "no hay interfaz WiFi base para el monitor diferido (usa «retrasar:<interfaz>»)"; return 2; }
+      ;;
+  esac
+  if [ "$(monitor_activo)" = "$base" ]; then
+    err "«$base» ya está en modo monitor: úsala por su nombre o desactívala antes de retrasar"
+    return 2
+  fi
+  printf '@retrasar@%s' "$base"
+}
+
+mon_diferido_dir(){
+  # logs del ciclo diferido: bajo AUDITORIA_DIR si existe; como root, la
+  # casa del SUDO_USER (el ~ de root haría el log ilegible para el usuario)
+  local base_dir="${AUDITORIA_DIR:-${AUDITOR_LOGS:-$HOME/auditoria_logs}}"
+  if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ -z "${AUDITORIA_DIR:-}" ]; then
+    local uh
+    uh=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)
+    [ -n "$uh" ] && base_dir="$uh/auditoria_logs"
+  fi
+  printf '%s/monitor_diferido' "$base_dir"
+}
+
+lanzar_monitor_diferido(){
+  # ciclo activar -> prueba -> desactivar+reconectar en proceso DESASADO:
+  # al activar el monitor sobre la interfaz que sostiene el SSH, la propia
+  # sesión cae; setsid+nohup sobrevive y el trap EXIT del runner restaura
+  # la gestionada y la reconexión aunque la prueba falle o se atragante
+  # (tope duro AUDITOR_MON_DIFERIDO_MAXS, por defecto 24 h).
+  local tipo=$1 base=$2; shift 2
+  local -a args=("$@")
+  local dir ts runner log rc=0
+  local maxs="${AUDITOR_MON_DIFERIDO_MAXS:-86400}"
+  dir=$(mon_diferido_dir)
+  mkdir -p "$dir" 2>/dev/null || { err "no se puede crear el directorio de logs $dir"; return 2; }
+  # el runner lo ejecuta root: mktemp -d da directorio 0700 del ejecutor
+  # (bajo sudo, de root) — un usuario no puede sustituir el script; el log,
+  # nombre único (segundo+pid+aleatorio) y noclobber para no pisar/enlazarse
+  local rundir
+  rundir=$(mktemp -d 2>/dev/null) || { err "no se puede crear el directorio del runner"; return 2; }
+  ts=$(date +%Y%m%d-%H%M%S)_$$_${RANDOM}
+  runner="$rundir/${tipo}_${ts}.sh"
+  log="$dir/${tipo}_${ts}.log"
+  { printf '#!/usr/bin/env bash\nset -u\n'
+    printf 'SCRIPT=%q\n' "$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")"
+    printf 'EXTRAS=%q\n' "$SCRIPT_DIR/extras_wifi.py"
+    printf 'BASE=%q\nTIPO=%q\nSENTINELA=%q\nMAXS=%q\n' "$base" "$tipo" "@retrasar@$base" "$maxs"
+    printf 'ARGS=(' ; printf '%q ' "${args[@]}"; printf ')\n'
+    printf '%s\n' \
+'echo "[diferido] $(date "+%F %T") activando modo monitor en $BASE"
+if ! act=$(python3 "$EXTRAS" wifi-monitor --interfaz "$BASE" --accion activar --forzar); then
+  printf "%s\n" "$act"
+  echo "[diferido] ERROR: no se pudo activar el modo monitor"
+  # airmon-ng check kill ya tumbó NetworkManager ANTES de fallar el start:
+  # resucítalo y reconecta, o el equipo se queda sin red sin nada que restaurar
+  echo "[diferido] reaseguro: intentando resucitar NetworkManager y reconectar $BASE"
+  python3 "$EXTRAS" wifi-monitor --interfaz "$BASE" --accion desactivar || true
+  exit 2
+fi
+MON=$(printf "%s\n" "$act" | sed -n "s/^MONITOR=//p" | head -1)
+[ -n "$MON" ] || MON=$(printf "%s\n" "$act" | awk "/en modo monitor/{print \$1; exit}")
+if [ -z "$MON" ]; then
+  echo "[diferido] AVISO: el módulo no devolvió la interfaz monitor; se restaurará la base a ciegas"
+  MON="$BASE"
+fi
+restaurar(){
+  echo "[diferido] $(date "+%F %T") desactivando monitor en $MON y reconectando WiFi"
+  # limpieza segura DENTRO del trap: al ejecutarse, bash ya ha terminado de
+  # leer el guion (borrarse a sí mismo antes de exit es una carrera)
+  rm -f -- "$0"
+  rmdir -- "$(dirname -- "$0")" 2>/dev/null
+  if python3 "$EXTRAS" wifi-monitor --interfaz "$MON" --accion desactivar; then
+    echo "[diferido] $(date "+%F %T") restaurado: monitor desactivado y reconexión pedida a NetworkManager; prueba a reconectar el SSH"
+  else
+    echo "[diferido] AVISO: la restauración NO se verificó; usa wifi-reset o reconecta a mano"
+    exit 3
+  fi
+}
+trap restaurar EXIT
+for i in "${!ARGS[@]}"; do
+  [ "${ARGS[$i]}" = "$SENTINELA" ] && ARGS[$i]="$MON"
+done
+echo "[diferido] $(date "+%F %T") prueba: bash $SCRIPT --tipo $TIPO ${ARGS[*]} (tope ${MAXS}s)"
+timeout -k 30 "$MAXS" bash "$SCRIPT" --tipo "$TIPO" "${ARGS[@]}"
+rc=$?
+echo "[diferido] $(date "+%F %T") prueba terminada (rc=$rc)"
+exit $rc'
+  } > "$runner" || { err "no se pudo escribir el runner $runner"; return 2; }
+  if [ "${AUDITOR_MON_DIFERIDO:-}" = sync ]; then
+    # modo tests/depuración: el ciclo corre en primer plano, sin desasarse
+    bash "$runner"
+    rc=$?
+  else
+    # validar el log ANTES de desasarse: si la apertura falla (noclobber ante
+    # un enlace plantado, directorio ilegible), el padre debe decirlo ya, no
+    # anunciar un lanzamiento que murió al redirigir
+    if ! ( set -C; : >> "$log" ) 2>/dev/null; then
+      err "no se puede crear el log $log (¿enlace o fichero existente?)"
+      rm -f -- "$runner"; rmdir -- "$rundir" 2>/dev/null
+      return 2
+    fi
+    setsid nohup bash "$runner" >> "$log" 2>&1 < /dev/null &
+    aviso "monitor diferido: $base pasará a modo monitor SOLO durante la prueba y volverá a gestionada + reconexión al terminar"
+    aviso "si tu SSH o tu internet van por $base, esta sesión caerá al activar: reconéctate cuando el log diga «restaurado»"
+    info "ciclo lanzado en segundo plano (pid $!)"
+    info "síguelo con: tail -f $log"
+  fi
+  return $rc
+}
+
 preguntar_interfaz_mon(){
   local r
   refrescar_monitor
   if [ -n "$OBJ_MON" ]; then
-    r=$(preguntar "$1 (o «activar» para volver a ponerla)" "$OBJ_MON")
+    r=$(preguntar "$1 (o «activar» para volver a ponerla, «retrasar» para ponerla solo durante la prueba)" "$OBJ_MON")
   else
-    r=$(preguntar "$1 — sin monitor activo; «activar» la pone ahora" wlan0mon)
+    r=$(preguntar "$1 — sin monitor activo; «activar» la pone ahora y «retrasar» solo durante la prueba (con recuperación automática)" wlan0mon)
   fi
-  if [ "$r" = activar ]; then
-    activar_monitor_aqui
-    return
-  fi
+  case "$r" in
+    activar) activar_monitor_aqui; return;;
+    # el centinela @retrasar@<base> viaja dentro del valor devuelto porque
+    # este prompt se captura siempre con $( ) y el subshell no puede
+    # asignar variables del padre
+    retrasar|retrasar:*) mon_retrasar_marcar "$r"; return;;
+  esac
   printf '%s' "$r"
 }
 
@@ -3000,6 +3152,29 @@ guia_extra(){
     prueba) ;;
     *) err "acción desconocida: $accion"; exit 2;;
   esac
+  # --- monitor diferido («retrasar» en preguntar_interfaz_mon) ------------
+  # el centinela @retrasar@<base> solo se resuelve aquí, cuando ya se sabe
+  # si es plan (ensayo con la base en gestionada, sin tocar hardware) o
+  # prueba (ciclo desasado activar -> ataque -> desactivar + reconectar)
+  local mon_diferido=0 mon_base= idx_p
+  for idx_p in "${!parametros[@]}"; do
+    case "${parametros[$idx_p]}" in
+      @retrasar@*) mon_diferido=1; mon_base=${parametros[$idx_p]#@retrasar@};;
+    esac
+  done
+  if [ "$mon_diferido" -eq 1 ]; then
+    if [ "$accion" = plan ]; then
+      for idx_p in "${!parametros[@]}"; do
+        case "${parametros[$idx_p]}" in
+          @retrasar@*) parametros[$idx_p]=$mon_base;;
+        esac
+      done
+      aviso "monitor diferido: el plan ensaya con $mon_base en gestionada; la prueba la pondrá en monitor SOLO durante el ataque y la restaurará al terminar"
+    else
+      lanzar_monitor_diferido "$tipo" "$mon_base" "${parametros[@]}"
+      exit $?
+    fi
+  fi
   mostrar_equivalente "$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")" --tipo "$tipo" "${parametros[@]}"
   despachar_extra --tipo "$tipo" "${parametros[@]}"
 }
@@ -3257,6 +3432,57 @@ despachar_extra(){
     fi
   done
   tipo=$(alias_modo "$tipo")
+  # --- «--interfaz retrasar[:iface]»: paridad CLI del «retrasar» del menú --
+  # solo en modos WiFi que van con monitor; con --dry-run se sustituye por
+  # la base resuelta (el módulo valida y imprime su Plan:); sin dry-run el
+  # ciclo se desasa (la activación puede tumbar el propio SSH)
+  local i_if
+  for i_if in "${!restantes[@]}"; do
+    if [ "$i_if" -gt 0 ] && [ "${restantes[$((i_if-1))]}" = --interfaz ]; then
+      case "${restantes[$i_if]}" in
+        retrasar|retrasar:*)
+          local t_ok=0 t
+          for t in wifi-wps-pin wifi-pmkid wifi-deauth wifi-wps-scan captura-wifi \
+                   captura-wps reaver-largo wpsplinter-probar wifi-wpsplinter \
+                   wifi-wep wifi-wpa3 wifi-enterprise wps-pins; do
+            [ "$tipo" = "$t" ] && t_ok=1
+          done
+          [ "$t_ok" -eq 1 ] || { err "--interfaz retrasar vale solo en los modos WiFi de monitor (no en «$tipo»)"; exit 2; }
+          local base_dry=
+          case "${restantes[$i_if]}" in
+            retrasar:*)
+              base_dry=${restantes[$i_if]#retrasar:}
+              [ -e "/sys/class/net/$base_dry/wireless" ] \
+                || { err "«$base_dry» no es una interfaz WiFi en /sys/class/net"; exit 2; }
+              ;;
+            *)
+              base_dry=$(mon_base_por_defecto) \
+                || { err "sin interfaz WiFi base para --interfaz retrasar (usa retrasar:<interfaz> o AUDITOR_MON_BASE)"; exit 2; }
+              ;;
+          esac
+          # misma guarda que el menú (mon_retrasar_marcar): no armar sobre una
+          # base que ya está en monitor (no sería NUESTRA monitora que
+          # restaurar)
+          if [ "$(monitor_activo)" = "$base_dry" ]; then
+            err "«$base_dry» ya está en modo monitor: usa su nombre o desactívala antes de usar retrasar"
+            exit 2
+          fi
+          local seco_dry=0 a_dry
+          for a_dry in "${restantes[@]}"; do
+            [ "$a_dry" = --dry-run ] && seco_dry=1
+          done
+          if [ "$seco_dry" -eq 1 ]; then
+            restantes[$i_if]="$base_dry"
+            aviso "monitor diferido: el plan ensaya con $base_dry en gestionada; sin --dry-run la prueba se lanzará en diferido (activar -> prueba -> desactivar + reconectar)"
+          else
+            restantes[$i_if]="@retrasar@$base_dry"
+            lanzar_monitor_diferido "$tipo" "$base_dry" "${restantes[@]}"
+            exit $?
+          fi
+          ;;
+      esac
+    fi
+  done
   if [ "$tipo" = cert-crack ]; then
     # --modo se consume arriba: reinyectárselo al CLI (dictionary|brute-*)
     local -a re=()

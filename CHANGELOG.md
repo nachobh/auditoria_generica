@@ -3,6 +3,36 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.29.0] - 2026-12-16
+### Añadido
+- **Monitor diferido (`retrasar`)**: en los prompts de interfaz monitor del
+  menú (ataques WPA/WPS/WEP/WPA3/enterprise, captura, reaver, wpsplinter) y en
+  la CLI (`--interfaz retrasar` o `--interfaz retrasar:<interfaz>`), el modo
+  monitor ya no hay que activarlo a mano antes de la prueba: responder
+  `retrasar` no toca el hardware y, al elegir **prueba**, el kit lanza un ciclo
+  desasado (`setsid`) que activa el monitor, ejecuta solo esa prueba, la
+  desactiva y reconecta WiFi al terminar. Pensado para auditar por SSH desde
+  el propio adaptador que sostiene la sesión: la activación tumba el SSH, pero
+  el ciclo sobrevive a la caída y deja el adaptador en gestionada + reconectado
+  (el log del ciclo, en `~/auditoria_logs/monitor_diferido/`; al terminar pone
+  `restaurado`). Con **plan** no se toca nada (ensaya con la base en
+  gestionada). Tope duro `AUDITOR_MON_DIFERIDO_MAXS` (24 h); `AUDITOR_MON_BASE`
+  fija la base y `AUDITOR_MON_DIFERIDO=sync` corre el ciclo en primer plano
+  (tests/depuración). El runner reejecuta el comando equivalente impreso por el
+  menú, con el nombre real de la monitora que devuelve el módulo (línea
+  máquina-legible `MONITOR=<iface>`, estilo `ARTEFACTO=`).
+### Corregido
+- `wifi-monitor --accion desactivar` ya no afirma éxito a ciegas: verifica el
+  modo final de la base con `iw` y sale 3 (inconcluyente) si sigue en monitor
+  o si el modo no puede confirmarse (sin `iw` o interfaz renombrada); además
+  solo quita el sufijo `mon` para deducir la base si esa base existe como
+  WiFi (una gestionada llamada `mimon` ya no se confunde con `mi`).
+- El runner diferido se escribe en `mktemp -d` (directorio 0700 del ejecutor:
+  bajo sudo, root no ejecuta código escribible por el usuario), el log lleva
+  nombre único con noclobber, y `timeout -k 30` garantiza que la restauración
+  se alcanza aunque la prueba se atragante; si la restauración no se verifica,
+  el ciclo termina con rc 3 pase lo que pase con la prueba.
+
 ## [1.28.0] - 2026-12-11
 ### Añadido
 - **OSINT de URLs (`osint_url.sh`, Otros → OSINT, `--tipo osint`)**:

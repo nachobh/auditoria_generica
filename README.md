@@ -206,6 +206,15 @@ BSSID/SSID/canal acepta ese objetivo con sólo pulsar Enter, y la palabra
 devuelve al mismo punto. **El modo monitor ya no se desactiva solo** tras los
 escaneos ni tras las capturas dirigidas (`--mantener-monitor`): sólo la
 opción `Tarjeta de red → Desactivar modo monitor` lo quita y reconecta WiFi.
+**Excepción: el monitor diferido.** En cualquier prompt de interfaz monitor
+puedes responder `retrasar` (o `retrasar:<interfaz>` para forzar el adaptador):
+el hardware no se toca al responder y, si eliges **prueba**, el kit lanza un
+ciclo desasado que activa el monitor, ejecuta solo esa prueba, la desactiva y
+reconecta WiFi al terminar (aunque la prueba tumbe el propio SSH: el ciclo
+sobrevive a la caída de la sesión y deja su diario en
+`~/auditoria_logs/monitor_diferido/`; tope duro `AUDITOR_MON_DIFERIDO_MAXS`
+segundos, 24 h por defecto). Con **plan** no se toca nada: el ensayo usa la
+base en gestionada. En la CLI es `--interfaz retrasar`.
 Los modos adicionales solicitan sus parámetros y proponen **plan** como acción
 predeterminada, sin enviar
 intentos ni capturar tráfico. Elige **prueba** para ejecutarlo con los límites
@@ -486,7 +495,7 @@ BSSID ni contraseñas reales. `--dry-run` valida el plan sin conectarse al objet
 | `wifi-pmkid` | captura dirigida con `hcxdumptool` y filtro PMKID | sólo algunos AP entregan PMKID; el análisis posterior usa formato `22000` |
 | `wifi-deauth` | `aireplay-ng -0` dirigido al BSSID (y cliente opcional) | desconecta a los clientes para forzar el 4-way handshake; interrumpe el servicio unos segundos |
 | `wifi-wps-scan` | `wash -a -j` pasivo 10–1200 s | lista APs con WPS, si anuncian bloqueo y fabricante/modelo (vía WPS o MAC); pasivo, no envía paquetes |
-| `wifi-monitor` | `airmon-ng` (o `ip`/`iw` si no está) sobre una interfaz propia | activa/desactiva modo monitor; `--listar` muestra interfaces y cuál es la de la ruta por defecto; niega activar sobre ésta salvo `--forzar`; al desactivar resucita NetworkManager y reconecta |
+| `wifi-monitor` | `airmon-ng` (o `ip`/`iw` si no está) sobre una interfaz propia | activa/desactiva modo monitor; `--listar` muestra interfaces y cuál es la de la ruta por defecto; niega activar sobre ésta salvo `--forzar`; al desactivar resucita NetworkManager y reconecta (verifica el modo final: si sigue en monitor sale 3, no afirma éxito); en los modos WiFi de monitor, `--interfaz retrasar` (menú: `retrasar`) activa el monitor solo durante la prueba y restaura + reconecta al terminar, en ciclo desasado que sobrevive a la caída del SSH |
 | `wifi-escanear` | `airodump-ng` 5–1200 s y lista numerada por señal | deja el modo monitor activo y el objetivo (ESSID/BSSID/canal) en memoria; el menú lo reutiliza en todos los prompts |
 | `wifi-wpsplinter` | fingerprinter EAP de `third_party/broadcom-wps` (scapy) | clasifica el reensamblador WPS del AP (LIKELY_VULNERABLE/NOT/INCONCLUSIVE) sin explotarlo; requiere root, monitor y scapy |
 | `wpsplinter-probar` | fragmentos de continuación que desbordan el reensamblador (1-5 golpes) | provocación genérica con riesgo real de DoS; clasifica HEALTHY/WPS_SILENT/SIN_BALIZAS tras cada golpe |
@@ -536,6 +545,11 @@ sudo ./auditor_generico.sh --tipo wifi-wps-scan --interfaz wlan0mon --canal 6 --
 sudo ./auditor_generico.sh --tipo wifi-monitor --interfaz wlan0 --accion activar --dry-run
 sudo ./auditor_generico.sh --tipo wifi-monitor --interfaz wlan0 --accion activar
 sudo ./auditor_generico.sh --tipo wifi-monitor --interfaz wlan0 --accion desactivar
+
+# monitor diferido: el monitor vive solo lo que dura la prueba y el adaptador
+# se recupera solo (útil por SSH, donde activar el monitor tumbaría la sesión)
+sudo ./auditor_generico.sh --tipo wifi-deauth --interfaz retrasar \
+  --bssid 02:11:22:33:44:55 --golpes 10
 ```
 
 `wifi-monitor` activa o desactiva modo monitor en una interfaz WiFi propia

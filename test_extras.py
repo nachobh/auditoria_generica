@@ -118,6 +118,56 @@ class ExtraTests(unittest.TestCase):
         self.assertEqual(proceso.returncode, 2)
         self.assertIn("cliente inválida", proceso.stderr)
 
+    def test_menu_retrasar_plan_ensaya_sin_tocar_monitor(self):
+        # «retrasar» en el prompt de interfaz monitor + plan: ni hardware ni
+        # ciclo; el equivalente CLI sale con la base resuelta
+        with tempfile.TemporaryDirectory() as estado:
+            entorno = dict(os.environ, XDG_STATE_HOME=estado, AUDITOR_MON_BASE="w")
+            proceso = subprocess.run(
+                ["bash", str(AUDITOR)],
+                input=entrada_menu(13, "retrasar\n02:11:22:33:44:55\n\n\nplan\n"),
+                capture_output=True, text=True, timeout=10, env=entorno)
+        self.assertEqual(proceso.returncode, 0, proceso.stderr)
+        self.assertIn("Plan:", proceso.stdout)
+        self.assertIn("--interfaz w", proceso.stdout)
+        self.assertIn("monitor diferido", proceso.stderr)
+        self.assertNotIn("[diferido]", proceso.stdout)
+
+    def test_cli_interfaz_retrasar_dry_run(self):
+        with tempfile.TemporaryDirectory() as estado:
+            entorno = dict(os.environ, XDG_STATE_HOME=estado, AUDITOR_MON_BASE="w")
+            proceso = subprocess.run(
+                ["bash", str(AUDITOR), "--tipo", "wifi-deauth", "--interfaz", "retrasar",
+                 "--bssid", "02:11:22:33:44:55", "--golpes", "10", "--dry-run"],
+                capture_output=True, text=True, timeout=10, env=entorno)
+        self.assertEqual(proceso.returncode, 0, proceso.stderr)
+        self.assertIn("Plan:", proceso.stdout)
+        self.assertIn("aireplay-ng --deauth 10", proceso.stdout)
+        self.assertIn("monitor diferido", proceso.stderr)
+
+    def test_cli_interfaz_retrasar_rechaza_tipo_sin_monitor(self):
+        proceso = subprocess.run(
+            ["bash", str(AUDITOR), "--tipo", "ssh-brute", "--host", "127.0.0.1",
+             "--usuario", "demo", "--interfaz", "retrasar", "--dry-run"],
+            capture_output=True, text=True, timeout=10)
+        self.assertEqual(proceso.returncode, 2)
+        self.assertIn("vale solo en los modos WiFi", proceso.stderr)
+
+    def test_ciclo_diferido_sync_falla_sin_activar_y_no_lanza_ataque(self):
+        # AUDITOR_MON_DIFERIDO=sync corre el ciclo en primer plano (tests);
+        # sin root ni radio la activación falla y el ataque NO llega a salir
+        with tempfile.TemporaryDirectory() as estado:
+            entorno = dict(os.environ, XDG_STATE_HOME=estado, AUDITORIA_DIR=estado,
+                           AUDITOR_MON_BASE="w", AUDITOR_MON_DIFERIDO="sync")
+            proceso = subprocess.run(
+                ["bash", str(AUDITOR), "--tipo", "wifi-deauth", "--interfaz", "retrasar",
+                 "--bssid", "02:11:22:33:44:55", "--golpes", "10"],
+                capture_output=True, text=True, timeout=30, env=entorno)
+        self.assertNotEqual(proceso.returncode, 0)
+        self.assertIn("activando modo monitor en w", proceso.stdout)
+        self.assertIn("no se pudo activar el modo monitor", proceso.stdout)
+        self.assertNotIn("aireplay", proceso.stdout)
+
     def test_lista_wps_extrae_todos_los_aps(self):
         from wps_capture_utils import lista_wps
         muestra = [
