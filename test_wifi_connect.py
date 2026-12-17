@@ -63,8 +63,8 @@ class WifiConectarTests(unittest.TestCase):
             self.assertEqual(rc, 0, salida.getvalue())
             self.assertIn("conectado a «MiCasa»", salida.getvalue())
             texto = guion.read_text()
-            self.assertIn("nmcli device wifi connect MiCasa password "
-                          "secreta ifname wlan0", texto)
+            self.assertIn('nmcli device wifi connect "$SSID" password '
+                          '"$PASS" ifname "$IFACE"', texto)
             self.assertEqual(stat.S_IMODE(guion.stat().st_mode), 0o700)
             # el guion generado debe ser bash válido
             subprocess.run(["bash", "-n", str(guion)], check=True)
@@ -145,3 +145,83 @@ class WifiConectarTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WifiConectarWpaTests(unittest.TestCase):
+    """Rama sin NetworkManager: wpa_supplicant pelado (imágenes Armbian)."""
+
+    def _fake(self, estado="COMPLETED", red="3"):
+        llamadas = []
+
+        def fake_run(cmd, *a, **k):
+            llamadas.append(list(cmd))
+            if "network" in cmd and "add" in cmd:
+                out = red + "\n"
+            elif "status" in cmd:
+                out = (f"wpa_state={estado}\n"
+                       + ("ssid=MiCasa\n" if estado == "COMPLETED" else ""))
+            else:
+                out = "OK\n"
+
+            class R:
+                returncode = 0
+                stdout = out
+            return R()
+
+        def fake_which(c):
+            if c == "nmcli":
+                return None
+            return f"/usr/bin/{c}" if c in ("wpa_cli", "dhcpcd") else None
+        return llamadas, fake_run, fake_which
+
+    def test_sin_nmcli_conecta_por_wpa(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            llamadas, fake_run, fake_which = self._fake()
+            with patch.object(extras_wifi.shutil, "which",
+                              side_effect=fake_which), \
+                 patch.object(extras_wifi.os, "geteuid", return_value=0), \
+                 patch.object(extras_wifi.time, "sleep"), \
+                 patch.object(extras_wifi.subprocess, "run",
+                              side_effect=fake_run):
+                salida = io.StringIO()
+                with redirect_stdout(salida):
+                    rc = extras_wifi.wifi_connect("MiCasa", "secreta",
+                                                  "wlan0", espera=6,
+                                                  script=str(Path(td) / "g.sh"))
+            self.assertEqual(rc, 0, salida.getvalue())
+            self.assertIn(["/usr/bin/wpa_cli", "-i", "wlan0", "set_network",
+                           "3", "psk", '"secreta"'], llamadas)
+            self.assertIn(["/usr/bin/wpa_cli", "-i", "wlan0",
+                           "select_network", "3"], llamadas)
+            self.assertIn(["/usr/bin/dhcpcd", "-n", "wlan0"], llamadas)
+            self.assertIn("wpa_supplicant", salida.getvalue())
+            # el guion debe ser dual (nmcli si existe, wpa_cli si no)
+            guion = (Path(td) / "g.sh").read_text()
+            self.assertIn("nmcli", guion)
+            self.assertIn("wpa_cli", guion)
+            subprocess.run(["bash", "-n", str(Path(td) / "g.sh")],
+                           check=True)
+
+    def test_sin_nmcli_ni_wpa_cli_falla(self):
+        with patch.object(extras_wifi.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "wpasupplicant"):
+                extras_wifi.wifi_connect("MiCasa", "secreta", "wlan0",
+                                         script="/tmp/x.sh")
+
+    def test_wpa_no_llega_a_completed(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            _llamadas, fake_run, fake_which = self._fake(estado="SCANNING")
+            with patch.object(extras_wifi.shutil, "which",
+                              side_effect=fake_which), \
+                 patch.object(extras_wifi.os, "geteuid", return_value=0), \
+                 patch.object(extras_wifi.subprocess, "run",
+                              side_effect=fake_run):
+                salida = io.StringIO()
+                with redirect_stdout(salida):
+                    rc = extras_wifi.wifi_connect("MiCasa", "secreta",
+                                                  "wlan0", espera=5,
+                                                  script=str(Path(td) / "g.sh"))
+            self.assertEqual(rc, 1)
+            self.assertIn("no conectado", salida.getvalue())

@@ -87,7 +87,7 @@ class DiarioEventosTests(unittest.TestCase):
             diario = (Path(td) / "eventos.log").read_text()
             self.assertIn("wifi-mac wlan0: 12:42:3e:2f:24:02 → ", diario)
             self.assertIn("reconectar wlan0: wpa_cli reassociate rc=0", diario)
-            self.assertIn("DHCP dhcpcd", diario)
+            self.assertIn("dhcp wlan0: dhcpcd", diario)
 
 
 if __name__ == "__main__":

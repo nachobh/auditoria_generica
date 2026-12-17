@@ -575,31 +575,30 @@ def _reconectar_wpa(base):
         _evento(f"reconectar {base}: agotadas las tres órdenes "
                 f"(wpa_state={estado})")
         return _ultimo_recurso_dhcp(base)
+    _empujar_dhcp(base)
+    return _ultimo_recurso_dhcp(base)
+
+
+def _empujar_dhcp(base):
+    """Pedir IP al cliente DHCP que exista tras una asociación: dhcpcd →
+    dhclient → systemd-networkd (renew/reconfigure). Anotado en el diario."""
     for cliente, args in (("dhcpcd", ("-n",)), ("dhclient", ("-1",))):
         exe = shutil.which(cliente)
         if exe:
             r = subprocess.run([exe, *args, base], capture_output=True,
                                timeout=30, check=False)
-            _evento(f"reconectar {base}: DHCP {cliente} rc={r.returncode}")
-            break
-    else:
-        # sin cliente suelto: el DHCP puede vivir en systemd-networkd
-        # (Armbian con networkd-dispatcher): renew pide una cesión nueva y
-        # reconfigure rehace la interfaz si la cesión sigue «válida» en vano
-        networkctl = shutil.which("networkctl")
-        if networkctl:
-            for orden in ("renew", "reconfigure"):
-                r = subprocess.run([networkctl, orden, base],
-                                   capture_output=True, timeout=30,
-                                   check=False)
-                _evento(f"reconectar {base}: networkctl {orden} "
-                        f"rc={r.returncode}")
-                if r.returncode == 0:
-                    break
-        else:
-            _evento(f"reconectar {base}: sin cliente DHCP "
-                    "(dhcpcd/dhclient/networkd) a quien empujar")
-    return _ultimo_recurso_dhcp(base)
+            _evento(f"dhcp {base}: {cliente} rc={r.returncode}")
+            return
+    networkctl = shutil.which("networkctl")
+    if networkctl:
+        for orden in ("renew", "reconfigure"):
+            r = subprocess.run([networkctl, orden, base],
+                               capture_output=True, timeout=30, check=False)
+            _evento(f"dhcp {base}: networkctl {orden} rc={r.returncode}")
+            if r.returncode == 0:
+                return
+    _evento(f"dhcp {base}: sin cliente DHCP "
+            "(dhcpcd/dhclient/networkd) a quien empujar")
 
 
 def _ultimo_recurso_dhcp(base):
@@ -808,6 +807,70 @@ def wifi_monitor(interfaz, accion, forzar=False, seco=False):
     return 3
 
 
+def _conectar_wpa(ssid, clave, interfaz, espera):
+    """Conectar por wpa_supplicant pelado (imágenes sin NetworkManager):
+    red temporal con wpa_cli network add + select_network (desconecta las
+    demás), esperar COMPLETED con el SSID y empujar DHCP. No persiste tras
+    reinicio (no se toca netplan/NM): el guion .sh grabado es la vía de
+    reconexión. Mismos códigos que wifi_connect: 0 conectado, 1 no, 3 sin
+    respuesta."""
+    wpa_cli = shutil.which("wpa_cli")
+    if not wpa_cli:
+        raise ValueError("falta 'nmcli' (paquete network-manager) y tampoco "
+                         "'wpa_cli' (paquete wpasupplicant)")
+    try:
+        alta = subprocess.run([wpa_cli, "-i", interfaz, "network", "add"],
+                              capture_output=True, text=True, timeout=15,
+                              check=False)
+    except subprocess.TimeoutExpired:
+        _evento(f"wifi-conectar {ssid!r}: wpa_cli sin respuesta")
+        print("wpa_supplicant no responde por el socket de "
+              f"{interfaz}; prueba el guion grabado o wifi-reset")
+        return 3
+    if alta.returncode != 0 or not (alta.stdout or "").strip().isdigit():
+        detalle = (alta.stderr or alta.stdout or "").strip().splitlines()
+        _evento(f"wifi-conectar {ssid!r}: wpa_cli network add "
+                f"rc={alta.returncode} "
+                f"{(detalle[0] if detalle else 'sin detalle')[:80]}")
+        print("wpa_cli rechazó la red: "
+              + (detalle[0] if detalle else "sin detalle")
+              + f" (¿hay wpa_supplicant activo en {interfaz}?)")
+        return 1
+    red = (alta.stdout or "").strip()
+    for campo, valor in (("ssid", f'"{ssid}"'), ("psk", f'"{clave}"'),
+                         ("key_mgmt", "WPA-PSK")):
+        subprocess.run([wpa_cli, "-i", interfaz, "set_network", red, campo,
+                        valor], capture_output=True, timeout=15, check=False)
+    subprocess.run([wpa_cli, "-i", interfaz, "reconfigure"],
+                   capture_output=True, timeout=15, check=False)
+    r = subprocess.run([wpa_cli, "-i", interfaz, "select_network", red],
+                       capture_output=True, text=True, timeout=15,
+                       check=False)
+    _evento(f"wifi-conectar {ssid!r}: wpa_cli red {red} select_network "
+            f"rc={r.returncode} salida={(r.stdout or '').strip()[:40]!r}")
+    fin = time.time() + int(espera)
+    while time.time() < fin:
+        time.sleep(2)
+        est = subprocess.run([wpa_cli, "-i", interfaz, "status"],
+                             capture_output=True, text=True, timeout=15,
+                             check=False)
+        campos = dict(l.split("=", 1) for l in (est.stdout or "").splitlines()
+                      if "=" in l)
+        if campos.get("wpa_state") == "COMPLETED" and \
+                campos.get("ssid", "").strip('"') == ssid:
+            _empujar_dhcp(interfaz)
+            _evento(f"wifi-conectar {ssid!r}: OK por wpa_supplicant "
+                    f"(red {red})")
+            print(f"conectado a «{ssid}» por {interfaz} (wpa_supplicant, "
+                  f"red temporal {red}; no persiste tras reinicio — usa el "
+                  "guion grabado o wifi-conectar de nuevo)")
+            return 0
+    _evento(f"wifi-conectar {ssid!r}: sin COMPLETED tras {int(espera)} s")
+    print(f"no conectado a «{ssid}» tras {int(espera)} s "
+          "(revisa contraseña, señal o si la red es WPA2-PSK)")
+    return 1
+
+
 def wifi_connect(ssid, clave, interfaz=None, script=None, espera=25,
                  seco=False):
     """Conecta a una red WiFi por NetworkManager y graba un guion .sh (modo
@@ -839,12 +902,14 @@ def wifi_connect(ssid, clave, interfaz=None, script=None, espera=25,
     destino = Path(script) if script else Path.home() / (
         "wifi-" + re.sub(r"[^A-Za-z0-9._-]", "_", ssid) + ".sh")
     if seco:
-        print(f"Plan: conectar {interfaz} a «{ssid}» con nmcli y grabar el "
+        print(f"Plan: conectar {interfaz} a «{ssid}» por nmcli (o "
+              f"wpa_cli si no hay NetworkManager) y grabar el "
               f"guion de reconexión en {destino}")
         return 0
     nmcli = shutil.which("nmcli")
-    if not nmcli:
-        raise ValueError("falta nmcli (paquete network-manager)")
+    if not nmcli and not shutil.which("wpa_cli"):
+        raise ValueError("falta nmcli (paquete network-manager) y tampoco "
+                         "existe wpa_cli (paquete wpasupplicant)")
     if os.geteuid() != 0:
         raise ValueError("requiere sudo")
     if clave is None:
@@ -862,19 +927,43 @@ def wifi_connect(ssid, clave, interfaz=None, script=None, espera=25,
         "kit-auditoria-claves\n"
         "# Contiene la contraseña en claro: mantén el modo 700.\n"
         "set -u\n"
-        "nmcli=$(command -v nmcli) || { echo 'falta nmcli' >&2; exit 2; }\n"
-        f"nmcli device wifi connect {shlex.quote(ssid)} password "
-        f"{shlex.quote(clave)} ifname {shlex.quote(interfaz)} || true\n"
+        f"IFACE={shlex.quote(interfaz)}; SSID={shlex.quote(ssid)}; "
+        f"PASS={shlex.quote(clave)}\n"
+        "if nmcli=$(command -v nmcli); then\n"
+        "  nmcli device wifi connect \"$SSID\" password \"$PASS\" "
+        "ifname \"$IFACE\" || true\n"
+        "elif wpa_cli=$(command -v wpa_cli); then\n"
+        "  Q='\"'\n"
+        "  red=$($wpa_cli -i \"$IFACE\" network add) || true\n"
+        "  case \"$red\" in (*[!0-9]*|'') red=;; esac\n"
+        "  [ -n \"$red\" ] || { echo 'falta wpa_supplicant activo en ' "
+        "\"$IFACE\" >&2; exit 2; }\n"
+        "  $wpa_cli -i \"$IFACE\" set_network \"$red\" ssid \"$Q$SSID$Q\"\n"
+        "  $wpa_cli -i \"$IFACE\" set_network \"$red\" psk \"$Q$PASS$Q\"\n"
+        "  $wpa_cli -i \"$IFACE\" set_network \"$red\" key_mgmt WPA-PSK\n"
+        "  $wpa_cli -i \"$IFACE\" reconfigure\n"
+        "  $wpa_cli -i \"$IFACE\" select_network \"$red\"\n"
+        "else\n"
+        "  echo 'falta nmcli y wpa_cli' >&2; exit 2\n"
+        "fi\n"
         f"for i in $(seq 1 {int(espera)}); do\n"
-        f"  perfil=$(nmcli -t -f GENERAL.CONNECTION dev show "
-        f"{shlex.quote(interfaz)} 2>/dev/null | cut -d: -f2-)\n"
-        f"  case \"$perfil\" in\n"
-        f"    {shlex.quote(ssid)}*|*{shlex.quote(ssid)}*)\n"
-        f"      echo \"conectado a {ssid} por {interfaz}\"; exit 0;;\n"
-        "  esac\n"
+        "  if [ -n \"${nmcli:-}\" ]; then\n"
+        "    perfil=$(nmcli -t -f GENERAL.CONNECTION dev show "
+        "\"$IFACE\" 2>/dev/null | cut -d: -f2-)\n"
+        "    case \"$perfil\" in\n"
+        "      \"$SSID\"*|*\"$SSID\"*)\n"
+        "        echo \"conectado a $SSID por $IFACE\"; exit 0;;\n"
+        "    esac\n"
+        "  else\n"
+        "    $wpa_cli -i \"$IFACE\" status 2>/dev/null | "
+        "grep -q \"^ssid=$SSID\\$\" && \\\n"
+        "      $wpa_cli -i \"$IFACE\" status | grep -q "
+        "\"^wpa_state=COMPLETED$\" && \\\n"
+        "      { echo \"conectado a $SSID por $IFACE\"; exit 0; }\n"
+        "  fi\n"
         "  sleep 1\n"
         "done\n"
-        f"echo \"no conectado a {ssid} tras {int(espera)} s\" >&2\n"
+        f"echo \"no conectado a $SSID tras {int(espera)} s\" >&2\n"
         "exit 1\n"
     )
     destino.write_text(guion)
@@ -893,6 +982,9 @@ def wifi_connect(ssid, clave, interfaz=None, script=None, espera=25,
               "reconéctate al volver — el guion ya está grabado en "
               f"{destino}")
     _evento(f"wifi-conectar ssid={ssid!r} por {interfaz} (guion {destino})")
+    if not nmcli:
+        # imagen ligera sin NetworkManager: wpa_supplicant pelado
+        return _conectar_wpa(ssid, clave, interfaz, espera)
     try:
         proceso = subprocess.run(
             [nmcli, "device", "wifi", "connect", ssid, "password", clave,

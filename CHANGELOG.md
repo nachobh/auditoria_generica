@@ -3,6 +3,23 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.42.0] - 2026-12-18
+### Añadido
+- `wifi-conectar` funciona **sin NetworkManager** (compatibilidad con las
+  imágenes Armbian ligeras del banco): si no hay `nmcli` pero sí `wpa_cli`,
+  crea una red temporal (`network add` + `set_network ssid/psk/key_mgmt` +
+  `reconfigure` + `select_network`), espera `wpa_state=COMPLETED` con el
+  SSID correcto y empuja el DHCP (`_empujar_dhcp`, extraído de la
+  reconexión: dhcpcd → dhclient → networkctl renew/reconfigure). La red
+  temporal no persiste tras reinicio — el aviso lo dice y el guion .sh
+  grabado es la vía de reconexión.
+- El guion `.sh` de reconexión es ahora **dual**: usa `nmcli` si existe y
+  si no la secuencia `wpa_cli` equivalente (verificando por `status`).
+### Cambiado
+- El diario anota el empujón DHCP como `dhcp <iface>: <cliente>` (antes
+  vivía solo dentro de «reconectar»). Con `nmcli` presente el flujo
+  clásico de `wifi-conectar` no cambia en nada.
+
 ## [1.41.1] - 2026-12-18
 ### Añadido
 - Aviso honesto en `wifi-mac` cuando el driver es `xradio_wlan` (XR819 de la
