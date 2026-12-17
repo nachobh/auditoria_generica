@@ -117,6 +117,37 @@ class WifiMonitorTests(unittest.TestCase):
                       llamadas)
         self.assertIn(["/usr/bin/networkctl", "renew", "wlan0"], llamadas)
 
+    def test_reiniciar_supplicant_descubre_unidad_netplan(self):
+        # Armbian con netplan: la unidad viva es netplan-wpa-<iface>; el kit
+        # debe descubrirla con list-units y reiniciarla (no a ciegas
+        # wpa_supplicant@, que en esas imágenes ni existe)
+        llamadas = []
+
+        def fake_run(cmd, *a, **k):
+            llamadas.append(list(cmd))
+            if "list-units" in cmd:
+                out = ("netplan-wpa-wlan0.service loaded active running\n"
+                       "wpa_supplicant.service loaded active running\n")
+            elif "addr" in cmd:
+                out = " inet 192.168.1.51/24 scope global wlan0\n"
+            else:
+                out = ""
+
+            class R:
+                returncode = 0
+                stdout = out
+            return R()
+
+        def fake_which(c):
+            return f"/usr/bin/{c}" if c in ("systemctl", "ip") else None
+
+        with patch.object(extras_wifi.shutil, "which", side_effect=fake_which), \
+             patch.object(extras_wifi.time, "sleep"), \
+             patch.object(extras_wifi.subprocess, "run", side_effect=fake_run):
+            self.assertTrue(extras_wifi.reiniciar_supplicant("wlan0"))
+        self.assertIn(["/usr/bin/systemctl", "restart", "netplan-wpa-wlan0.service"],
+                      llamadas)
+
     def test_reconectar_no_confia_en_ok_sin_completed(self):
         # el fallo de hoy en el banco: reauthenticate responde «OK» pero no
         # completa la asociación; la cadena no debe pararse ahí y debe

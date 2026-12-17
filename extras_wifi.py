@@ -612,9 +612,9 @@ def _ultimo_recurso_dhcp(base):
         return True
     ifdown, ifup = shutil.which("ifdown"), shutil.which("ifup")
     if not (ifdown and ifup):
-        _evento(f"reconectar {base}: sin IP y sin ifdown/ifup; nada más que "
-                "intentar")
-        return False
+        # sin ifupdown (Armbian con netplan/networkd): el último recurso es
+        # reiniciar la unidad del supplicant
+        return reiniciar_supplicant(base)
     _evento(f"reconectar {base}: sin IP tras wpa+DHCP; ifdown/ifup {base} "
             "(último recurso ifupdown)")
     subprocess.run([ifdown, base], capture_output=True, timeout=60,
@@ -626,6 +626,57 @@ def _ultimo_recurso_dhcp(base):
         _evento(f"reconectar {base}: ifup devolvió IP")
         return True
     _evento(f"reconectar {base}: sigue sin IP tras ifdown/ifup")
+    return reiniciar_supplicant(base)
+
+
+def _esperar_ip(base, segundos):
+    ip_exe = shutil.which("ip")
+    if not ip_exe:
+        time.sleep(3)
+        return True
+    fin = time.time() + segundos
+    while time.time() < fin:
+        time.sleep(2)
+        r = subprocess.run([ip_exe, "-4", "-o", "addr", "show", base],
+                           capture_output=True, text=True, timeout=10,
+                           check=False)
+        if " inet " in (r.stdout or ""):
+            return True
+    return False
+
+
+def reiniciar_supplicant(base):
+    """Último recurso en imágenes sin ifupdown (Armbian con systemd-networkd
+    y netplan/wpa_supplicant@): reiniciar la unidad que mantiene el
+    supplicant de la interfaz rehace toda la máquina de estados
+    supplicant→asociación, y networkd renueva la IP al ver portadora nueva.
+    El nombre de la unidad varía por imagen: se descubre con list-units
+    (netplan-wpa-<iface>, wpa_supplicant@<iface>) y se prueba también
+    wpa_supplicant a secas."""
+    systemctl = shutil.which("systemctl")
+    if not systemctl:
+        _evento(f"reiniciar supplicant {base}: sin systemctl, nada que "
+                "intentar")
+        return False
+    unidades = []
+    lista = subprocess.run([systemctl, "list-units", "--type=service",
+                            "--all", "--no-legend"],
+                           capture_output=True, text=True, timeout=15,
+                           check=False)
+    for linea in (lista.stdout or "").splitlines():
+        nombre = linea.split(None, 1)[0]
+        if (f"netplan-wpa-{base}" in nombre
+                or f"wpa_supplicant@{base}" in nombre):
+            unidades.append(nombre)
+    unidades.append("wpa_supplicant")
+    for unidad in unidades:
+        _evento(f"reiniciar supplicant {base}: systemctl restart {unidad}")
+        subprocess.run([systemctl, "restart", unidad], capture_output=True,
+                       timeout=60, check=False)
+        if _esperar_ip(base, 20):
+            _evento(f"reiniciar supplicant {base}: {unidad} devolvió IP")
+            return True
+        _evento(f"reiniciar supplicant {base}: {unidad} no devolvió IP")
     return False
 
 

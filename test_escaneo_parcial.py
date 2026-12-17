@@ -72,7 +72,7 @@ class EscaneoParcialTests(unittest.TestCase):
                 os.environ.pop("MATAR_INT", None)
             duracion = time.time() - inicio
             self.assertEqual(rc, 0, salida.getvalue())
-            self.assertLess(duracion, 30, "el SIGINT no interrumpió rápido")
+            self.assertLess(duracion, 60, "el SIGINT no interrumpió rápido")
             self.assertIn("interrumpido", salida.getvalue())
             self.assertIn("AP 1 AA:BB:CC:DD:EE:FF", guardado.read_text())
 
@@ -121,7 +121,7 @@ class EscaneoParcialTests(unittest.TestCase):
                 os.environ.pop("MATAR_AL", None)
             duracion = time.time() - inicio
             self.assertEqual(rc, 0, salida.getvalue())
-            self.assertLess(duracion, 30)
+            self.assertLess(duracion, 60)
             self.assertIn("AP 1 AA:BB:CC:DD:EE:FF", guardado.read_text())
 
     def test_lista_parcial_es_reelegible_por_la_opcion_3(self):

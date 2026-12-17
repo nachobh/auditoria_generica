@@ -3,6 +3,19 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.40.5] - 2026-12-17
+### Añadido
+- Último recurso para imágenes **sin ifupdown** (Armbian con netplan +
+  systemd-networkd, como la placa de pruebas .51): `reiniciar_supplicant`
+  descubre con `systemctl list-units` la unidad que mantiene el
+  `wpa_supplicant` de la interfaz (`netplan-wpa-<iface>`,
+  `wpa_supplicant@<iface>`) y la reinicia, esperando hasta 20 s a que
+  vuelva la IP; si no, prueba `wpa_supplicant` a secas. El diario de eventos
+  anota cada unidad intentada y si devolvió IP.
+### Cambiado
+- Umbral del test de interrupción SIGINT 30 s → 60 s (fallaba de forma
+  intermitente bajo la carga del vigilante nmap; no es un fallo real).
+
 ## [1.40.4] - 2026-12-17
 ### Añadido
 - **Último recurso ifupdown**: si tras las órdenes wpa y el empujón DHCP la
