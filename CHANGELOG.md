@@ -3,6 +3,35 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.30.0] - 2026-12-17
+### Añadido
+- **UI con diálogos (`--ui` / clones)**: `--ui whiptail|dialog|zenity|kdialog`
+  (o `AUDITOR_UI=<ui>`) añade diálogos nativos al menú guiado: los bloques de
+  opciones se ofrecen como lista navegable con flechas/joystick (o con el
+  teclado en pantalla onboard) y el resto de preguntas como cajas de texto;
+  cancelar en un menú equivale a `0) Volver` y cancelar en una caja deja el
+  valor por defecto. La terminal sigue mostrando todo (los clones corren
+  dentro de un emulador de terminal). Clones listos para lanzar:
+  `auditor_whiptail.sh`, `auditor_dialog.sh` (terminal, sin X),
+  `auditor_zenity.sh` (GTK, necesita DISPLAY) y `auditor_kdialog.sh`
+  (Qt/KDE, necesita DISPLAY): son el mismo guion con la UI seleccionada,
+  pensados para la R36S (joystick, sin teclado) y para auditar en tablets
+  Armbian enseñando los resultados en directo.
+- **Escaneo diferido (`Escaneo: 2=diferido`)**: `Escanear y elegir objetivo`
+  puede ejecutar el airodump dentro del ciclo de monitor diferido: el monitor
+  solo dura lo que dura el escaneo y la red vuelve sola al terminar. Al
+  reconectar, el menú ofrece la lista guardada del log (menos de 10 min) para
+  elegir objetivo sin reescanear ni volver a tumbar el SSH.
+### Corregido
+- **SIGHUP ya no deja el equipo tirado**: si la sesión que ejecuta el menú
+  muere (SSH caído por el monitor, terminal cerrada) con una interfaz en modo
+  monitor, el guion la desactiva y pide la reconexión antes de morir (salida
+  129). Era el fallo real en la R36S: el escaneo clásico dejaba el monitor
+  puesto, NetworkManager quedaba matado por `airmon-ng check kill` y la única
+  solución era reiniciar.
+- Si el escaneo clásico falla, el monitor se desactiva solo (antes se quedaba
+  puesto sin nada que rascar).
+
 ## [1.29.0] - 2026-12-16
 ### Añadido
 - **Monitor diferido (`retrasar`)**: en los prompts de interfaz monitor del

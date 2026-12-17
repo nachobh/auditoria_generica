@@ -158,6 +158,29 @@ Modo guiado (menú de tipo de objetivo, ruta y niveles):
 ./auditor_generico.sh
 ```
 
+### Menú con diálogos (whiptail/dialog/zenity/kdialog)
+
+Para máquinas sin teclado físico (la R36S con joystick, tablets Armbian) o
+para enseñar la auditoría en directo a un cliente, el mismo guion puede
+pintar cada pregunta como un diálogo nativo además de en la terminal:
+
+```bash
+./auditor_whiptail.sh    # diálogos newt en la terminal (no necesita X)
+./auditor_dialog.sh      # diálogos ncurses en la terminal (no necesita X)
+./auditor_zenity.sh      # diálogos GTK (necesita DISPLAY)
+./auditor_kdialog.sh     # diálogos Qt/KDE (necesita DISPLAY)
+# equivalente sin clon: ./auditor_generico.sh --ui whiptail
+```
+
+Los bloques de opciones salen como **lista navegable con flechas/joystick**
+(con el teclado en pantalla `onboard` también se teclea); cancelar en un menú
+equivale a `0) Volver` y cancelar en una caja de texto deja el valor por
+defecto. Los clones son el mismo `auditor_generico.sh` arrancado con
+`AUDITOR_UI=<ui>`: comparten menú, objetivos en memoria, monitor diferido y
+todos los modos. En la R36S hay accesores en el escritorio; whiptail/dialog
+funcionan sin X (dentro de un terminal), zenity/kdialog requieren sesión
+gráfica instalada (`apt install zenity` / `kde-cli-tools`).
+
 El menú padre agrupa todas las opciones en **1) Auditoría de ficheros**,
 **2) Auditoría WiFi**, **3) Auditoría Web** y **4) Otros**. Cada submenú
 permite volver con `0`; en el menú padre, `0` termina la sesión. Ficheros incluye
@@ -215,6 +238,14 @@ sobrevive a la caída de la sesión y deja su diario en
 `~/auditoria_logs/monitor_diferido/`; tope duro `AUDITOR_MON_DIFERIDO_MAXS`
 segundos, 24 h por defecto). Con **plan** no se toca nada: el ensayo usa la
 base en gestionada. En la CLI es `--interfaz retrasar`.
+**El escaneo también puede ser diferido.** `Escanear y elegir objetivo`
+pregunta ahora `1=ahora / 2=diferido`: con `2` el airodump corre dentro del
+ciclo diferido (monitor solo durante el escaneo, red de vuelta al terminar);
+al reconectar, el menú ofrece la lista guardada de ese log (menos de 10 min)
+para elegir objetivo sin reescanear. Y si la sesión que ejecuta el menú muere
+(SSH caído, terminal cerrada) con el monitor puesto, el guion lo desactiva y
+pide reconexión antes de morir: ya no queda un equipo inalcanzable que
+reiniciar a mano.
 Los modos adicionales solicitan sus parámetros y proponen **plan** como acción
 predeterminada, sin enviar
 intentos ni capturar tráfico. Elige **prueba** para ejecutarlo con los límites

@@ -168,6 +168,94 @@ class ExtraTests(unittest.TestCase):
         self.assertIn("no se pudo activar el modo monitor", proceso.stdout)
         self.assertNotIn("aireplay", proceso.stdout)
 
+    def test_ui_desconocida_sale_2(self):
+        proceso = subprocess.run(
+            ["bash", str(AUDITOR), "--ui", "freir-huevos", "--tipo", "archivo",
+             "--ruta", "/etc/hostname", "--yes"],
+            capture_output=True, text=True, timeout=10)
+        self.assertEqual(proceso.returncode, 2)
+        self.assertIn("UI desconocida", proceso.stderr)
+
+    def test_ui_sin_herramienta_error_claro(self):
+        # kdialog no está en la máquina de tests: el menú GUI debe decirlo
+        # claro y salir 2, no abrirse en modo consola silenciosamente
+        if shutil.which("kdialog"):
+            self.skipTest("kdialog instalado: no aplica")
+        with tempfile.TemporaryDirectory() as estado:
+            entorno = dict(os.environ, AUDITOR_UI="kdialog", XDG_STATE_HOME=estado)
+            proceso = subprocess.run(["bash", str(AUDITOR)], input="",
+                                     capture_output=True, text=True, timeout=10,
+                                     env=entorno)
+        self.assertEqual(proceso.returncode, 2)
+        self.assertIn("no está instalada", proceso.stderr)
+
+    def test_ui_whiptail_stub_navega_menu(self):
+        # doble de whiptail: responde desde una cola por stderr (como hace
+        # whiptail de verdad). 2) WiFi → 0) Volver → 0) Salir.
+        with tempfile.TemporaryDirectory() as td:
+            stub = Path(td) / "whiptail"
+            cola = Path(td) / "cola"
+            log = Path(td) / "log"
+            stub.write_text('#!/usr/bin/env bash\n'
+                            'printf "%s\\n" "$*" >> "$STUB_LOG"\n'
+                            'resp=$(head -1 "$STUB_Q" 2>/dev/null)\n'
+                            'sed -i "1d" "$STUB_Q" 2>/dev/null\n'
+                            'case " $* " in\n'
+                            '  *" --menu "*|*" --inputbox "*|*" --yesno "*) printf "%s\\n" "$resp" >&2;;\n'
+                            'esac\nexit 0\n')
+            stub.chmod(0o755)
+            cola.write_text("2\n0\n0\n")
+            entorno = dict(os.environ, AUDITOR_UI="whiptail",
+                           PATH=f"{td}:{os.environ['PATH']}",
+                           STUB_Q=str(cola), STUB_LOG=str(log),
+                           XDG_STATE_HOME=td)
+            proceso = subprocess.run(["bash", str(AUDITOR)], stdin=subprocess.DEVNULL,
+                                     capture_output=True, text=True, timeout=30,
+                                     env=entorno)
+            llamadas = log.read_text() if log.exists() else ""
+        self.assertEqual(proceso.returncode, 0, proceso.stderr)
+        self.assertIn("--menu", llamadas)
+        self.assertIn("Tarjeta de red", llamadas)  # el bloque impreso llegó como ítems
+        self.assertIn("Auditoría WiFi", proceso.stdout)  # el menú se pinta también
+
+    def test_sighup_con_menu_activo_sale_129(self):
+        # el trap HUP existe para no dejar el equipo con el monitor puesto si
+        # muere la sesión SSH: aquí sólo verificamos el código de salida.
+        # Como el kernel ante una terminal muerta, HUP va al GRUPO (el menú
+        # está bloqueado en un read dentro de una sustitución de comando).
+        import signal
+        import time
+        with tempfile.TemporaryDirectory() as estado:
+            entorno = dict(os.environ, XDG_STATE_HOME=estado)
+            p = subprocess.Popen(["bash", str(AUDITOR)], stdin=subprocess.PIPE,
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, env=entorno,
+                                 start_new_session=True)
+            time.sleep(0.6)
+            os.killpg(os.getpgid(p.pid), signal.SIGHUP)
+            self.assertEqual(p.wait(timeout=10), 129)
+
+    def test_escanear_ofrece_lista_diferida_guardada(self):
+        # tras un escaneo diferido (log reciente con líneas AP en
+        # AUDITORIA_DIR/monitor_diferido), Escanear ofrece la lista guardada
+        # antes de volver a tocar el hardware
+        with tempfile.TemporaryDirectory() as estado:
+            d = Path(estado) / "monitor_diferido"
+            d.mkdir()
+            (d / "wifi-escanear_20261217-000000_1_1.log").write_text(
+                "[diferido] restaurado\n"
+                "AP 1 F0:81:75:68:B9:E6 6 -40 RedPrueba\n"
+                "AP 2 02:AA:BB:CC:DD:EE 11 -70 OtraRed\n")
+            entorno = dict(os.environ, AUDITORIA_DIR=estado, XDG_STATE_HOME=estado)
+            proceso = subprocess.run(
+                ["bash", str(AUDITOR)], input="2\n2\n1\ns\n0\n0\n0\n0\n",
+                capture_output=True, text=True, timeout=30, env=entorno)
+        self.assertEqual(proceso.returncode, 0, proceso.stderr)
+        # (el prompt de confirmar sólo se imprime con tty; basta probar que
+        # el flujo usó la lista guardada sin tocar el hardware)
+        self.assertIn("Objetivos vistos", proceso.stdout)
+        self.assertIn("RedPrueba", proceso.stdout)
+
     def test_lista_wps_extrae_todos_los_aps(self):
         from wps_capture_utils import lista_wps
         muestra = [

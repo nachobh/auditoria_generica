@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.29.0"
+VERSION="1.30.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -97,6 +97,25 @@ declare -A JOB_SKIP=()
 declare -A PISTAS=()
 
 trap 'INT=1' INT
+
+# Si la sesión SSH muere con una interfaz en modo monitor (el monitor se
+# come la interfaz que sostiene la propia sesión), no dejar el equipo
+# inalcanzable: al recibir HUP, restaurar gestionada y pedir reconexión.
+# Sólo dispara en muerte de sesión, NO en la salida normal del menú (el
+# escaneo deja el monitor puesto a propósito). El runner diferido va en
+# sesión propia (setsid) y no recibe este HUP.
+MON_HUP_HECHO=0
+restaurar_por_hup(){
+  [ "$MON_HUP_HECHO" -eq 1 ] && return
+  MON_HUP_HECHO=1
+  local mon
+  mon=$(monitor_activo)
+  [ -n "$mon" ] || return
+  [ "$(id -u)" = 0 ] || return
+  python3 "$SCRIPT_DIR/extras_wifi.py" wifi-monitor --interfaz "$mon" \
+    --accion desactivar >/dev/null 2>&1
+}
+trap 'restaurar_por_hup; exit 129' HUP
 
 info(){ printf '[i] %s\n' "$*"; }
 ok(){ printf '[+] %s\n' "$*"; }
@@ -202,6 +221,11 @@ Tipos (--tipo):
                 desasado que lo desactiva y reconecta WiFi al terminar,
                 aunque la prueba tumbe el propio SSH; tope
                 AUDITOR_MON_DIFERIDO_MAXS s, logs en monitor_diferido/)
+  --ui <consola|whiptail|dialog|zenity|kdialog> (o AUDITOR_UI=<ui>): menú
+                guiado con diálogos nativos además de la terminal; los
+                clones auditor_whiptail.sh / auditor_dialog.sh /
+                auditor_zenity.sh / auditor_kdialog.sh arrancan cada UI
+                (pensados para R36S con joystick o tablets Armbian)
   wifi-mac      cambia/randomiza la MAC de la interfaz (--mac AA:..|random)
                 o la restaura de fábrica (--restaurar)
   live-scan     escaneo vivo por emanación con watch+nmcli (sin monitor;
@@ -341,8 +365,100 @@ Variables de entorno (opcional):
 EOF
 }
 
+# --- UI (consola por defecto; whiptail/dialog/zenity/kdialog) --------------
+# Los clones auditor_<ui>.sh arrancan el mismo guion con AUDITOR_UI=<ui>. El
+# menú se sigue pintando en la terminal (el clon corre dentro de un emulador)
+# y cada pregunta se resuelve ADEMÁS con un diálogo nativo navegable con
+# flechas/joystick o con el teclado en pantalla (onboard): pensado para la
+# R36S (sin teclado) y para auditar en tablet. En modo GUI el stdout se
+# espeja a un búfer para que preguntar() reconozca el bloque de opciones
+# recién impreso («  N) texto») y lo ofrezca como lista en vez de cajita.
+UI="${AUDITOR_UI:-consola}"
+AUDITOR_UI_BUF=""
+
+ui_init(){
+  case "$UI" in
+    consola) return;;
+    whiptail|dialog|zenity|kdialog);;
+    *) err "UI desconocida: $UI (válida: consola|whiptail|dialog|zenity|kdialog)"; exit 2;;
+  esac
+  command -v "$UI" >/dev/null 2>&1 \
+    || { err "la UI «$UI» no está instalada (instálala o usa --ui consola)"; exit 2; }
+  AUDITOR_UI_BUF=$(mktemp "${TMPDIR:-/tmp}/auditor-ui.XXXXXX") \
+    || { err "no se puede crear el búfer de menús"; exit 2; }
+  exec > >(tee -a "$AUDITOR_UI_BUF")
+}
+
+ui_preguntar(){
+  local prompt=$1 def=${2:-} r pos=0 items="" tries=0 tag txt
+  local posf="${AUDITOR_UI_BUF}.pos"
+  if [ -n "$AUDITOR_UI_BUF" ]; then
+    pos=$(cat "$posf" 2>/dev/null || echo 0)
+    # el tee del espejo puede ir milésimas por detrás del guion: reintentos
+    # breves antes de rendirse a la cajita de texto
+    while :; do
+      items=$(tail -c +$((pos + 1)) -- "$AUDITOR_UI_BUF" 2>/dev/null | awk '
+        /^  [0-9]+\) / {
+          l = substr($0, 3); t = l; sub(/\).*/, "", t)
+          x = substr(l, length(t) + 3); gsub(/\t/, " ", x)
+          print t "\t" x; next
+        }
+        /^    / { next }')
+      if [ -n "$items" ] || [ $tries -ge 6 ]; then break; fi
+      tries=$((tries + 1)); sleep 0.05
+    done
+    stat -c %s -- "$AUDITOR_UI_BUF" > "$posf" 2>/dev/null
+  fi
+  if [ -n "$items" ]; then
+    # pregunta de menú: el bloque de opciones recién impreso como lista
+    local -a it=()
+    while IFS=$'\t' read -r tag txt; do
+      case "$UI" in
+        zenity) it+=("$tag) $txt");;
+        *) it+=("$tag" "$txt");;
+      esac
+    done <<< "$items"
+    case "$UI" in
+      whiptail|dialog)
+        r=$("$UI" --title "Auditoría de red" --menu "$prompt" 0 0 12 \
+            "${it[@]}" 3>&1 1>&2 2>&3) || { printf '0'; return 0; };;
+      zenity)
+        r=$(zenity --title "Auditoría de red" --text "$prompt" --list \
+            --column "Opción" --hide-header --cancel-text "Volver" \
+            "${it[@]}") || { printf '0'; return 0; }
+        r=${r%%)*};;
+      kdialog)
+        r=$(kdialog --title "Auditoría de red" --menu "$prompt" \
+            "${it[@]}") || { printf '0'; return 0; };;
+    esac
+    printf '%s' "$r"
+    return 0
+  fi
+  case "$UI" in
+    whiptail|dialog)
+      r=$("$UI" --title "Auditoría de red" --inputbox "$prompt" 10 70 "$def" \
+          3>&1 1>&2 2>&3) || { printf '%s' "$def"; return 141; };;
+    zenity)
+      r=$(zenity --title "Auditoría de red" --text "$prompt" --entry \
+          --entry-text "$def") || { printf '%s' "$def"; return 141; };;
+    kdialog)
+      r=$(kdialog --title "Auditoría de red" --inputbox "$prompt" "$def") \
+          || { printf '%s' "$def"; return 141; };;
+  esac
+  printf '%s' "${r:-$def}"
+}
+
+ui_confirmar(){
+  case "$UI" in
+    whiptail|dialog) "$UI" --title "Auditoría de red" --yesno "$1" 10 70;;
+    zenity) zenity --title "Auditoría de red" --question --text "$1";;
+    kdialog) kdialog --title "Auditoría de red" --yesno "$1";;
+  esac
+}
+
 preguntar(){
   if [ "$SI" -eq 1 ]; then printf '%s' "$2"; return; fi
+  if [ "$UI" != consola ]; then ui_preguntar "$1" "${2:-}"; return; fi
   local r
   # EOF (Ctrl-D) imprime el defecto y devuelve 141: los bucles de validación
   # lo usan para no loopear infinitamente sobre una entrada muerta.
@@ -401,6 +517,7 @@ ruta_guiada(){
 
 confirmar(){
   if [ "$SI" -eq 1 ]; then return 0; fi
+  if [ "$UI" != consola ]; then ui_confirmar "$1"; return; fi
   local r
   read -r -p "$1 [s/N]: " r || r=""
   case "$r" in s|S|si|SI|Si|sí|Sí) return 0;; *) return 1;; esac
@@ -1280,28 +1397,25 @@ mostrar_objetivo(){
   fi
 }
 
-escanear_objetivo(){
-  local interfaz por_defecto forzar=0 salida rc numero linea bssid canal resto
-  cargar_objetivo
-  refrescar_monitor
-  por_defecto=${OBJ_MON:-$(iw dev 2>/dev/null | awk '$1=="Interface"{print $2; exit}')}
-  interfaz=$(preguntar_interfaz_wifi 'Interfaz WiFi para escanear (entrará en modo monitor y se quedará en él)' "$por_defecto")
-  if confirmar '¿Continuar? si es tu interfaz de internet te desconectará unos segundos'; then
-    forzar=1
-  else
-    return 1
-  fi
-  local -a orden=(python3 "$SCRIPT_DIR/extras_wifi.py" wifi-escanear --interfaz "$interfaz")
-  [ "$forzar" -eq 1 ] && orden+=(--forzar)
-  info "escaneando el entorno (unos 20 s)..."
-  salida=$("${orden[@]}" 2>&1)
-  rc=$?
-  printf '%s\n' "$salida"
-  if [ $rc -ne 0 ]; then
-    err "escaneo sin resultados"
-    return 1
-  fi
-  refrescar_monitor
+escanear_diferido_reciente(){
+  # imprime "<min>|<log>" si hay un escaneo diferido de menos de 10 min con
+  # líneas AP: tras un escaneo diferido la red vuelve sola; al reconectar,
+  # la lista guardada permite elegir objetivo sin reescanear (y sin volver
+  # a tumbar el SSH)
+  local dir f m
+  dir=$(mon_diferido_dir)
+  f=$(ls -t "$dir"/wifi-escanear_*.log 2>/dev/null | head -1)
+  [ -n "$f" ] || return 1
+  m=$(( ( $(date +%s) - $(stat -c %Y -- "$f" 2>/dev/null || echo 0) ) / 60 ))
+  [ "$m" -lt 10 ] || return 1
+  grep -q '^AP ' "$f" || return 1
+  printf '%s|%s' "$m" "$f"
+}
+
+escanear_elegir(){
+  # presenta la lista de APs (formato del módulo wifi-escanear) y guarda el
+  # objetivo elegido en memoria
+  local salida=$1 interfaz=$2 numero linea bssid canal resto
   while true; do
     printf '\nObjetivos vistos (por señal):\n'
     printf '%s\n' "$salida" | awk '$1=="AP"{printf "  %s) %s  BSSID %s  canal %s  %s dBm\n", $2, substr($0, index($0,$6)), $3, $4, $5}'
@@ -1319,6 +1433,51 @@ escanear_objetivo(){
     ok "objetivo en memoria: ESSID='$OBJ_ESSID' BSSID=$OBJ_BSSID canal=$OBJ_CANAL (monitor: ${OBJ_MON:-$interfaz})"
     return 0
   done
+}
+
+escanear_objetivo(){
+  local interfaz por_defecto salida rc r guardado
+  cargar_objetivo
+  refrescar_monitor
+  por_defecto=${OBJ_MON:-$(iw dev 2>/dev/null | awk '$1=="Interface"{print $2; exit}')}
+  # ¿hay un escaneo diferido reciente? ofrecer la lista guardada antes de
+  # volver a tocar el hardware
+  if guardado=$(escanear_diferido_reciente); then
+    if confirmar "hay un escaneo diferido de hace ${guardado%%|*} min en ${guardado#*|} (la red ya volvió): ¿usar su lista? (n = escanear de nuevo)"; then
+      salida=$(grep '^AP ' "${guardado#*|}")
+      refrescar_monitor
+      escanear_elegir "$salida" "${OBJ_MON:-la guardada en el log}"
+      return
+    fi
+  fi
+  interfaz=$(preguntar_interfaz_wifi 'Interfaz WiFi para escanear (entrará en modo monitor y se quedará en él)' "$por_defecto")
+  r=$(preguntar 'Escaneo: 1=ahora (el monitor queda ACTIVO al terminar; si es tu interfaz de internet tu SSH caerá y no volverá hasta desactivarlo), 2=diferido (monitor solo durante el escaneo; la red vuelve sola: reconecta y vuelve aquí a usar la lista), 0=cancelar' 1)
+  case "$r" in
+    2) lanzar_monitor_diferido wifi-escanear "$interfaz" \
+         --interfaz "@retrasar@$interfaz" --forzar
+       return 1;;
+    1) ;;
+    *) return 1;;
+  esac
+  local -a orden=(python3 "$SCRIPT_DIR/extras_wifi.py" wifi-escanear --interfaz "$interfaz" --forzar)
+  info "escaneando el entorno (unos 20 s)..."
+  salida=$("${orden[@]}" 2>&1)
+  rc=$?
+  printf '%s\n' "$salida"
+  if [ $rc -ne 0 ]; then
+    err "escaneo sin resultados"
+    # no dejar tirado al que audita por SSH: si el escaneo falló, el monitor
+    # no sirve para nada y la red no va a volver sola
+    if [ "$(id -u)" = 0 ] && [ -n "$(monitor_activo)" ]; then
+      aviso "desactivando el monitor para que la red vuelva (el escaneo falló)"
+      python3 "$SCRIPT_DIR/extras_wifi.py" wifi-monitor \
+        --interfaz "$(monitor_activo)" --accion desactivar >/dev/null 2>&1
+      refrescar_monitor
+    fi
+    return 1
+  fi
+  refrescar_monitor
+  escanear_elegir "$salida" "$interfaz"
 }
 
 preguntar_bssid(){
@@ -3442,9 +3601,9 @@ despachar_extra(){
       case "${restantes[$i_if]}" in
         retrasar|retrasar:*)
           local t_ok=0 t
-          for t in wifi-wps-pin wifi-pmkid wifi-deauth wifi-wps-scan captura-wifi \
-                   captura-wps reaver-largo wpsplinter-probar wifi-wpsplinter \
-                   wifi-wep wifi-wpa3 wifi-enterprise wps-pins; do
+          for t in wifi-wps-pin wifi-pmkid wifi-deauth wifi-wps-scan wifi-escanear \
+                   captura-wifi captura-wps reaver-largo wpsplinter-probar \
+                   wifi-wpsplinter wifi-wep wifi-wpa3 wifi-enterprise wps-pins; do
             [ "$tipo" = "$t" ] && t_ok=1
           done
           [ "$t_ok" -eq 1 ] || { err "--interfaz retrasar vale solo en los modos WiFi de monitor (no en «$tipo»)"; exit 2; }
@@ -3773,6 +3932,25 @@ main(){
                 es_modo_extra "${entrada[$((i+1))]}" && modo_extra=${entrada[$((i+1))]}; };;
     esac
   done
+  # --ui <consola|whiptail|dialog|zenity|kdialog>: se retira de los argumentos
+  # (los módulos no lo conocen) y se queda sólo en UI; AUDITOR_UI hace lo
+  # mismo para los clones sin pasar argumentos
+  local ui_cli=0
+  for ((i=0; i+1<${#entrada[@]}; i++)); do
+    [ "${entrada[$i]}" = --ui ] && { UI=${entrada[$((i+1))]}; ui_cli=1; }
+  done
+  if [ "$ui_cli" -eq 1 ]; then
+    local -a filtrado=()
+    for ((i=0; i<${#entrada[@]}; i++)); do
+      if [ "${entrada[$i]}" = --ui ]; then i=$((i+1)); continue; fi
+      filtrado+=("${entrada[$i]}")
+    done
+    set -- "${filtrado[@]}"
+  fi
+  case "$UI" in
+    consola|whiptail|dialog|zenity|kdialog) ;;
+    *) err "UI desconocida: $UI (válida: consola|whiptail|dialog|zenity|kdialog)"; exit 2;;
+  esac
   if es_modo_extra "$modo_extra"; then
     despachar_extra "$@"
     exit $?
@@ -3783,6 +3961,7 @@ main(){
     # Menú guiado: vuelve a mostrarse tras cada ronda. Sólo "0) Salir" en
     # seleccionar_objetivo termina el proceso (exit 0); todo lo demás ocurre
     # en un subshell para que ningún `exit` de la ronda cierre el menú.
+    ui_init
     cargar_objetivo
     refrescar_monitor
     seleccionar_objetivo
