@@ -45,7 +45,12 @@ class WifiMonitorTests(unittest.TestCase):
         def fake_run(cmd, *a, **k):
             llamadas.append(list(cmd))
 
-            out = "wpa_state=COMPLETED\n" if "status" in cmd else "OK\n"
+            if "status" in cmd:
+                out = "wpa_state=COMPLETED\n"
+            elif "addr" in cmd:
+                out = " inet 192.168.1.74/24 scope global wlan0\n"
+            else:
+                out = "OK\n"
 
             class R:
                 returncode = 0
@@ -70,6 +75,7 @@ class WifiMonitorTests(unittest.TestCase):
              patch.object(extras_wifi, "_modo_interfaz", side_effect=fake_modo), \
              patch.object(extras_wifi, "_interfaces_wifi", return_value=["wlan0"]), \
              patch.object(extras_wifi.shutil, "which", side_effect=fake_which), \
+             patch.object(extras_wifi.time, "sleep"), \
              patch.object(extras_wifi.subprocess, "run", side_effect=fake_run):
             salida = io.StringIO()
             with redirect_stdout(salida):
@@ -88,7 +94,12 @@ class WifiMonitorTests(unittest.TestCase):
         def fake_run(cmd, *a, **k):
             llamadas.append(list(cmd))
 
-            out = "wpa_state=COMPLETED\n" if "status" in cmd else "OK\n"
+            if "status" in cmd:
+                out = "wpa_state=COMPLETED\n"
+            elif "addr" in cmd:
+                out = " inet 192.168.1.74/24 scope global wlan0\n"
+            else:
+                out = "OK\n"
 
             class R:
                 returncode = 0
@@ -99,6 +110,7 @@ class WifiMonitorTests(unittest.TestCase):
             return f"/usr/bin/{c}" if c in ("wpa_cli", "networkctl") else None
 
         with patch.object(extras_wifi.shutil, "which", side_effect=fake_which), \
+             patch.object(extras_wifi.time, "sleep"), \
              patch.object(extras_wifi.subprocess, "run", side_effect=fake_run):
             self.assertTrue(extras_wifi._reconectar_wpa("wlan0"))
         self.assertIn(["/usr/bin/wpa_cli", "-i", "wlan0", "reassociate"],
@@ -149,7 +161,12 @@ class WifiMonitorTests(unittest.TestCase):
         def fake_run(cmd, *a, **k):
             llamadas.append(list(cmd))
 
-            out = "wpa_state=COMPLETED\n" if "status" in cmd else "OK\n"
+            if "status" in cmd:
+                out = "wpa_state=COMPLETED\n"
+            elif "addr" in cmd:
+                out = " inet 192.168.1.74/24 scope global wlan0\n"
+            else:
+                out = "OK\n"
 
             class R:
                 returncode = 0
@@ -166,6 +183,7 @@ class WifiMonitorTests(unittest.TestCase):
              patch.object(extras_wifi, "_interfaces_wifi", return_value=["wlan0"]), \
              patch.object(extras_wifi, "Path", return_value=addr), \
              patch.object(extras_wifi.shutil, "which", side_effect=fake_which), \
+             patch.object(extras_wifi.time, "sleep"), \
              patch.object(extras_wifi.subprocess, "run", side_effect=fake_run):
             salida = io.StringIO()
             with redirect_stdout(salida):

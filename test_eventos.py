@@ -48,7 +48,12 @@ class DiarioEventosTests(unittest.TestCase):
         def fake_run(cmd, *a, **k):
             llamadas.append(list(cmd))
 
-            out = "wpa_state=COMPLETED\n" if "status" in cmd else "OK\n"
+            if "status" in cmd:
+                out = "wpa_state=COMPLETED\n"
+            elif "addr" in cmd:
+                out = " inet 192.168.1.74/24 scope global wlan0\n"
+            else:
+                out = "OK\n"
 
             class R:
                 returncode = 0
@@ -72,6 +77,7 @@ class DiarioEventosTests(unittest.TestCase):
                  patch.object(extras_wifi, "_modo_interfaz", return_value="managed"), \
                  patch.object(extras_wifi, "_interfaces_wifi", return_value=["wlan0"]), \
                  patch.object(extras_wifi.shutil, "which", side_effect=fake_which), \
+                 patch.object(extras_wifi.time, "sleep"), \
                  patch.object(extras_wifi.subprocess, "run", side_effect=fake_run):
                 with redirect_stdout(io.StringIO()):
                     rc = extras_wifi.wifi_mac("wlan0", "random")

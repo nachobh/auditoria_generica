@@ -3,6 +3,15 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.40.4] - 2026-12-17
+### Añadido
+- **Último recurso ifupdown**: si tras las órdenes wpa y el empujón DHCP la
+  interfaz sigue sin IPv4, el kit hace `ifdown`/`ifup` de la interfaz (y
+  espera 8 s a comprobar la IP). En las imágenes Armbian con wpa-roam el
+  dueño real de la cadena supplicant→asociación→DHCP es ifupdown: en el
+  banco de pruebas se vio que ni `reconnect` la reanima tras un cambio de
+  MAC, mientras que `ifup` rehace todo. Cada paso queda en el diario.
+
 ## [1.40.3] - 2026-12-17
 ### Arreglado
 - La reconexión wpa ya no se fía de la respuesta de la orden: el diario de

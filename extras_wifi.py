@@ -564,7 +564,7 @@ def _reconectar_wpa(base):
     else:
         _evento(f"reconectar {base}: agotadas las tres órdenes "
                 f"(wpa_state={estado})")
-        return False
+        return _ultimo_recurso_dhcp(base)
     for cliente, args in (("dhcpcd", ("-n",)), ("dhclient", ("-1",))):
         exe = shutil.which(cliente)
         if exe:
@@ -589,7 +589,44 @@ def _reconectar_wpa(base):
         else:
             _evento(f"reconectar {base}: sin cliente DHCP "
                     "(dhcpcd/dhclient/networkd) a quien empujar")
-    return True
+    return _ultimo_recurso_dhcp(base)
+
+
+def _ultimo_recurso_dhcp(base):
+    """Si tras wpa+DHCP la interfaz sigue sin IPv4, ifdown/ifup: en las
+    imágenes Armbian (ifupdown + wpa-roam) el que de verdad rehace toda la
+    cadena supplicant→asociación→DHCP es ifupdown; wpa_cli suelto no puede.
+    Devuelve True si hay IP o si no se pudo comprobar (no mentir con éxito)."""
+    ip_exe = shutil.which("ip")
+    if not ip_exe:
+        return True
+
+    def _tiene_ip():
+        r = subprocess.run([ip_exe, "-4", "-o", "addr", "show", base],
+                           capture_output=True, text=True, timeout=10,
+                           check=False)
+        return " inet " in (r.stdout or "")
+
+    time.sleep(5)
+    if _tiene_ip():
+        return True
+    ifdown, ifup = shutil.which("ifdown"), shutil.which("ifup")
+    if not (ifdown and ifup):
+        _evento(f"reconectar {base}: sin IP y sin ifdown/ifup; nada más que "
+                "intentar")
+        return False
+    _evento(f"reconectar {base}: sin IP tras wpa+DHCP; ifdown/ifup {base} "
+            "(último recurso ifupdown)")
+    subprocess.run([ifdown, base], capture_output=True, timeout=60,
+                   check=False)
+    subprocess.run([ifup, base], capture_output=True, timeout=60,
+                   check=False)
+    time.sleep(8)
+    if _tiene_ip():
+        _evento(f"reconectar {base}: ifup devolvió IP")
+        return True
+    _evento(f"reconectar {base}: sigue sin IP tras ifdown/ifup")
+    return False
 
 
 def desactivar_monitor(interfaz):
