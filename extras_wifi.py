@@ -531,12 +531,14 @@ def _reconectar_wpa(base):
         return False
     time.sleep(2)  # tras el link up el supplicant necesita un instante
     # al cambiar la MAC el supplicant deja la interfaz INTERFACE_DISABLED
-    # (se desconectó él solo) y reconnect responde FAIL mientras esté así:
-    # hay que reactivarla con enable antes de nada
-    r = subprocess.run([wpa_cli, "-i", base, "enable"],
+    # (se desconectó él solo) y reconnect responde FAIL mientras esté así.
+    # Ojo: «wpa_cli -i X enable» NO vale (esta versión lo toma por
+    # ENABLE_NETWORK y exige id de red); la orden que reactiva la interfaz
+    # es set_network_mode 0
+    r = subprocess.run([wpa_cli, "-i", base, "set_network_mode", "0"],
                        capture_output=True, text=True, timeout=15,
                        check=False)
-    _evento(f"reconectar {base}: wpa_cli enable rc={r.returncode} "
+    _evento(f"reconectar {base}: set_network_mode 0 rc={r.returncode} "
             f"salida={(r.stdout or '').strip()[:60]!r}")
     # reassociate/reauthenticate fallan FAIL si el supplicant ya se desconectó
     # solo; reconnect es el que reactiva la conexión automática. Y ojo:

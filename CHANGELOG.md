@@ -3,6 +3,15 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.40.9] - 2026-12-17
+### Arreglado
+- `wpa_cli -i X enable` no reactiva nada en las placas de pruebas: esa
+  versión de wpa_cli lo traduce a ENABLE_NETWORK y exige el id de red
+  (`rc=255 «Invalid ENABLE_NETWORK command - at least 1 argument is
+  required»`, visto en el diario de .51 a las 21:20). Se usa
+  `wpa_cli -i X set_network_mode 0`, que es la orden que reactiva una
+  interfaz en `INTERFACE_DISABLED`.
+
 ## [1.40.8] - 2026-12-17
 ### Añadido
 - `wifi-mac` desconecta y deshabilita el supplicant (`wpa_cli disconnect` +
