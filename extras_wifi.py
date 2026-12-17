@@ -963,12 +963,15 @@ def wifi_escanear(interfaz, banda="abg", segundos=20, forzar=False, seco=False,
     `MONITOR <interfaz>` y luego `AP <n> <BSSID> <canal> <potencia> <ESSID>`
     por cada red vista, en orden de señal.
 
-    La lista se vuelca a disco cada 10 s y también al recibir
+    La lista se vuelca a disco desde el segundo 0, al ver cada AP nuevo
+    (≈1 s de pérdida máxima) y como tarde cada 10 s, y también al recibir
     Ctrl+C/SIGTERM/SIGHUP (se interrumpe el escaneo y se guarda lo visto
-    hasta ese momento): si tu SSH cae a mitad del escaneo, la lista parcial
-    queda en un `wifi-escanear_parcial_*.log` reelegible con la opción 3.
-    Con --guardar-en se fija la ruta del vuelco (el menú del auditor la
-    usa para que el log final y el parcial sean el mismo fichero).
+    hasta ese momento): si tu máquina se reinicia o tu SSH cae a mitad del
+    escaneo —típico en la Orange Pi Zero—, la lista parcial queda en un
+    `wifi-escanear_parcial_*.log` (en disco: sobrevive al reinicio)
+    reelegible con la opción 3. Con --guardar-en se fija la ruta del vuelco
+    (el menú del auditor la usa para que el log final y el parcial sean el
+    mismo fichero).
     """
     if not IFACE.fullmatch(interfaz):
         raise ValueError("interfaz inválida")
@@ -997,12 +1000,13 @@ def wifi_escanear(interfaz, banda="abg", segundos=20, forzar=False, seco=False,
         parcial = Path(guardar_en)
     else:
         parcial = _dir_listas() / f"wifi-escanear_parcial_{int(time.time())}.log"
-    estado = {"parar": False, "transcurrido": 0, "tmp": ""}  # type: dict
+    estado: dict = {"parar": False, "transcurrido": 0, "tmp": "",
+                    "aps": -1, "ultimo": 0.0}
 
     def _interrumpir(_senal, _marco):
         estado["parar"] = True
         try:
-            _vuelca()
+            _vuelca(fuerza=True)
         except Exception:
             pass
 
@@ -1012,14 +1016,21 @@ def wifi_escanear(interfaz, banda="abg", segundos=20, forzar=False, seco=False,
         except (ValueError, OSError):
             pass
 
-    def _vuelca():
-        # lista parcial al disco: sobrevive a la caída del SSH (lo que hay
-        # en el CSV de airodump es lo que se ha visto hasta ahora)
+    def _vuelca(fuerza=False):
+        # lista parcial al disco: sobrevive a caídas y reinicios (lo que hay
+        # en el CSV de airodump es lo que se ha visto hasta ahora). Se escribe
+        # al cambiar el número de APs vistos y como mucho cada 10 s
         if estado["tmp"] == "":
             return
         try:
             csvs = sorted(Path(estado["tmp"]).glob("scan-*.csv"))
             aps = _ap_del_csv(csvs[-1]) if csvs else []
+            ahora = time.time()
+            if (not fuerza and len(aps) == estado["aps"]
+                    and ahora - estado["ultimo"] < 10):
+                return
+            estado["aps"] = len(aps)
+            estado["ultimo"] = ahora
             parcial.parent.mkdir(parents=True, exist_ok=True)
             with open(parcial, "w", encoding="utf-8") as fh:
                 fh.write(f"MONITOR {monitor}\n")
@@ -1037,6 +1048,7 @@ def wifi_escanear(interfaz, banda="abg", segundos=20, forzar=False, seco=False,
              "--write-interval", "1", "-w", Path(tmp) / "scan", monitor],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
+            _vuelca(fuerza=True)  # el fichero existe desde el segundo 0
             while estado["transcurrido"] < segundos and not estado["parar"]:
                 paso = min(10, segundos - estado["transcurrido"])
                 for _ in range(paso):
@@ -1044,7 +1056,7 @@ def wifi_escanear(interfaz, banda="abg", segundos=20, forzar=False, seco=False,
                         break
                     subprocess.run(["sleep", "1"], check=False)
                     estado["transcurrido"] += 1
-                _vuelca()
+                    _vuelca()
             proceso.terminate()
             proceso.wait(timeout=15)
         finally:
@@ -1055,6 +1067,10 @@ def wifi_escanear(interfaz, banda="abg", segundos=20, forzar=False, seco=False,
                   f"lista parcial en {parcial}")
         csvs = sorted(Path(tmp).glob("scan-*.csv"))
         if not csvs:
+            if estado["parar"]:
+                print("el escaneo se interrumpió antes de ver ninguna red; "
+                      f"nada que guardar en {parcial}")
+                return 1
             raise ValueError("el escaneo no creó CSV; comprueba la interfaz monitor")
         aps = _ap_del_csv(csvs[-1])
     print(f"MONITOR {monitor}")

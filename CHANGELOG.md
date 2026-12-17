@@ -3,6 +3,19 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.39.1] - 2026-12-17
+### Cambiado
+- El vuelco parcial del escaneo pasa a ser **por evento**: se escribe en
+  cuanto el CSV de airodump muestra un AP nuevo (pérdida máxima ≈1 s, antes
+  eran hasta 10 s + el retardo de activar el monitor — en la Orange Pi Zero,
+  que se reinicia al pasar a monitor, eso significaba no guardar nunca nada)
+  y, como antes, como mucho cada 10 s y en cada señal. El fichero se crea
+  además en el segundo 0 (aunque no se haya visto ningún AP, queda prueba y
+  cabecera del escaneo).
+### Arreglado
+- Escaneo interrumpido antes de que existiera el CSV: devolvía error de uso
+  (rc 2) en vez de «interrumpido sin resultados» (rc 1).
+
 ## [1.39.0] - 2026-12-17
 ### Añadido
 - **El escaneo guarda la lista cada 10 s y al interrumpir** (Ctrl+C,
