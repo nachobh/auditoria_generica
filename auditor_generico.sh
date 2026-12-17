@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.32.0"
+VERSION="1.33.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -105,6 +105,20 @@ trap 'INT=1' INT
 # escaneo deja el monitor puesto a propósito). El runner diferido va en
 # sesión propia (setsid) y no recibe este HUP.
 MON_HUP_HECHO=0
+runner_dueno_del_monitor(){
+  # ¿el monitor puesto es de un runner diferido vivo? (pidfile escrito por el
+  # runner; se borra al restaurar). Si responde, el trap HUP del menú NO debe
+  # desarmarlo: dos airmon-ng concurrentes dejan el equipo sin red ni dueño.
+  local pf pid d
+  d=$(mon_diferido_dir 2>/dev/null) || return 1
+  while IFS= read -r pf; do
+    [ -e "$pf" ] || continue
+    pid=$(cat "$pf" 2>/dev/null)
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && return 0
+  done < <(ls -- "$d"/*.pid 2>/dev/null)
+  return 1
+}
+
 restaurar_por_hup(){
   [ "$MON_HUP_HECHO" -eq 1 ] && return
   MON_HUP_HECHO=1
@@ -112,6 +126,10 @@ restaurar_por_hup(){
   mon=$(monitor_activo)
   [ -n "$mon" ] || return
   [ "$(id -u)" = 0 ] || return
+  if runner_dueno_del_monitor; then
+    printf 'aviso: el monitor es de un ciclo diferido vivo: ese ciclo lo restaura al terminar.\n' >&2
+    return
+  fi
   timeout 20 python3 "$SCRIPT_DIR/extras_wifi.py" wifi-monitor --interfaz "$mon" \
     --accion desactivar >/dev/null 2>&1
 }
@@ -1480,7 +1498,7 @@ escanear_objetivo(){
       return
     fi
   fi
-  interfaz=$(preguntar_interfaz_wifi 'Interfaz WiFi para escanear (entrará en modo monitor y se quedará en él)' "$por_defecto")
+  interfaz=$(preguntar_interfaz_wifi 'Interfaz WiFi para escanear' "$por_defecto")
   printf 'Modo de escaneo:\n  1) ahora (el monitor queda ACTIVO al terminar; si es tu interfaz de internet tu SSH caerá y no volverá hasta desactivarlo)\n  2) diferido (monitor solo durante el escaneo; la red vuelve sola: reconecta y vuelve aquí a usar la lista)\n  0) cancelar\n' >&2
   r=$(preguntar 'Escaneo (1/2/0)' 1) || return 1
   case "$r" in
@@ -1811,17 +1829,19 @@ lanzar_monitor_diferido(){
   { printf '#!/usr/bin/env bash\nset -u\n'
     printf 'SCRIPT=%q\n' "$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")"
     printf 'EXTRAS=%q\n' "$SCRIPT_DIR/extras_wifi.py"
-    printf 'BASE=%q\nTIPO=%q\nSENTINELA=%q\nMAXS=%q\n' "$base" "$tipo" "@retrasar@$base" "$maxs"
+    printf 'BASE=%q\nTIPO=%q\nSENTINELA=%q\nMAXS=%q\nPIDFILE=%q\n' "$base" "$tipo" "@retrasar@$base" "$maxs" "${log%.log}.pid"
     printf 'ARGS=(' ; printf '%q ' "${args[@]}"; printf ')\n'
     printf '%s\n' \
-'echo "[diferido] $(date "+%F %T") activando modo monitor en $BASE"
-if ! act=$(python3 "$EXTRAS" wifi-monitor --interfaz "$BASE" --accion activar --forzar); then
+'echo $$ > "$PIDFILE" 2>/dev/null
+echo "[diferido] $(date "+%F %T") activando modo monitor en $BASE"
+if ! act=$(timeout 180 python3 "$EXTRAS" wifi-monitor --interfaz "$BASE" --accion activar --forzar); then
   printf "%s\n" "$act"
   echo "[diferido] ERROR: no se pudo activar el modo monitor"
   # airmon-ng check kill ya tumbó NetworkManager ANTES de fallar el start:
   # resucítalo y reconecta, o el equipo se queda sin red sin nada que restaurar
   echo "[diferido] reaseguro: intentando resucitar NetworkManager y reconectar $BASE"
   python3 "$EXTRAS" wifi-monitor --interfaz "$BASE" --accion desactivar || true
+  rm -f -- "$PIDFILE"
   exit 2
 fi
 MON=$(printf "%s\n" "$act" | sed -n "s/^MONITOR=//p" | head -1)
@@ -1834,7 +1854,7 @@ restaurar(){
   echo "[diferido] $(date "+%F %T") desactivando monitor en $MON y reconectando WiFi"
   # limpieza segura DENTRO del trap: al ejecutarse, bash ya ha terminado de
   # leer el guion (borrarse a sí mismo antes de exit es una carrera)
-  rm -f -- "$0"
+  rm -f -- "$0" "$PIDFILE"
   rmdir -- "$(dirname -- "$0")" 2>/dev/null
   if python3 "$EXTRAS" wifi-monitor --interfaz "$MON" --accion desactivar; then
     echo "[diferido] $(date "+%F %T") restaurado: monitor desactivado y reconexión pedida a NetworkManager; prueba a reconectar el SSH"
@@ -1871,6 +1891,19 @@ exit $rc'
     aviso "si tu SSH o tu internet van por $base, esta sesión caerá al activar: reconéctate cuando el log diga «restaurado»"
     info "ciclo lanzado en segundo plano (pid $!)"
     info "síguelo con: tail -f $log"
+    # si esta sesión vive en la base que va a pasar a monitor, está condenada
+    # a caer en segundos: salir del menú evita dejar prompts colgados y, sobre
+    # todo, que el trap HUP entre en carrera con el runner (dos airmon-ng
+    # concurrentes han dejado equipos sin red y sin dueño)
+    if [ -t 0 ]; then
+      local ruta_dev
+      ruta_dev=$(ip -o route show default 2>/dev/null \
+                 | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}' | head -1)
+      if [ -n "$ruta_dev" ] && [ "$ruta_dev" = "$base" ]; then
+        aviso "tu sesión vive por $base: salgo del menú; la sesión caerá en segundos y la red volverá sola — reconecta cuando el log diga «restaurado»"
+        exit 0
+      fi
+    fi
   fi
   return $rc
 }

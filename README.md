@@ -247,9 +247,13 @@ error sin tocar nada; nada de tumbar la red para fallar luego).
 **El escaneo también puede ser diferido.** `Escanear y elegir objetivo`
 pregunta ahora `1) ahora / 2) diferido / 0) cancelar` (lista seleccionable en
 la UI): con `2` el airodump corre dentro del ciclo diferido (monitor solo
-durante el escaneo, red de vuelta al terminar); al reconectar, el menú ofrece
-la lista guardada de ese log (menos de 10 min) para elegir objetivo sin
-reescanear. Además toda lista de escaneo (clásica o diferida) queda guardada
+durante el escaneo — unos 20 s de barrido — y red de vuelta al terminar);
+al reconectar, el menú ofrece la lista guardada de ese log (menos de 10 min)
+para elegir objetivo sin reescanear. El ciclo se queda el único dueño del
+monitor: si tu sesión vive por la interfaz escaneada, el menú **sale solo**
+nada más lanzarlo (la sesión va a caer en segundos de todos modos) y el trap
+de sesión muerta no interfiere con él aunque sobreviva. Además toda lista de
+escaneo (clásica o diferida) queda guardada
 y la opción **`4) Reelegir objetivo del último escaneo`** del menú de escaneo
 la reutiliza en cualquier momento, sin límite de edad y sin volver a tocar el
 hardware — pensado para volver al menú tras un ciclo diferido sin objetivo

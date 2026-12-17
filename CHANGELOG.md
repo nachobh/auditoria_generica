@@ -3,6 +3,26 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.33.0] - 2026-12-17
+### Arreglado
+- **Carrera HUP/runner que dejaba el equipo sin red**: lanzar el escaneo
+  diferido desde dentro del menú (p. ej. `escanear` en el prompt de SSID de
+  un ataque) devolvía el control a un prompt condenado; al morir la sesión,
+  el trap HUP desarmaba el monitor del runner a media activación (dos
+  `airmon-ng` concurrentes) y el ciclo no llegaba a restaurar. Ahora:
+  - Tras lanzar el ciclo, si la sesión vive por la interfaz que va a pasar a
+    monitor (tty interactivo), el menú **sale solo** con aviso claro; no
+    quedan prompts colgados ni trampa para la carrera.
+    El runner sigue siendo el único dueño del monitor.
+  - El runner escribe un **pidfile** (`monitor_diferido/*.pid`) mientras
+    dura; el trap HUP, si detecta un runner vivo, no toca el monitor
+    (red de seguridad por si el menú sobrevive).
+  - La activación del runner va ahora bajo `timeout 180`: un `airmon-ng
+    start` colgado activaba antes la ruta de reaseguro nunca; ahora sí.
+### Cambiado
+- El prompt «Interfaz WiFi para escanear» ya no promete «se quedará en modo
+  monitor» (ahora se puede elegir ahora/diferido).
+
 ## [1.32.0] - 2026-12-17
 ### Añadido
 - **Destino pendiente, solución en el sitio**: cuando el lanzamiento diferido

@@ -310,6 +310,36 @@ class ExtraTests(unittest.TestCase):
         self.assertIn("necesita --bssid o --canal", proceso.stderr)
         self.assertNotIn("activando modo monitor", proceso.stdout)
 
+    def test_diferido_sale_del_menu_si_la_sesion_vive_en_la_base(self):
+        # lanzar el ciclo diferido sobre la interfaz que sostiene la sesión
+        # (tty real): el menú debe SALIR solo con aviso, no quedarse esperando
+        # en un prompt condenado (fue la carrera HUP/runner que dejó la R36S
+        # sin red). `script -qec` presta un pty al guion.
+        ruta_dev = subprocess.run(
+            ["ip", "-o", "route", "show", "default"],
+            capture_output=True, text=True).stdout
+        dev = ""
+        partes = ruta_dev.split()
+        for i, t in enumerate(partes):
+            if t == "dev" and i + 1 < len(partes):
+                dev = partes[i + 1]
+                break
+        if not dev or shutil.which("script") is None:
+            self.skipTest("sin ruta por defecto o sin `script`")
+        with tempfile.TemporaryDirectory() as estado:
+            entorno = dict(os.environ, XDG_STATE_HOME=estado, AUDITORIA_DIR=estado,
+                           AUDITOR_MON_BASE=dev)
+            proceso = subprocess.run(
+                ["script", "-qec",
+                 f"bash {AUDITOR} --tipo wifi-escanear --interfaz retrasar",
+                 "/dev/null"],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                timeout=40, env=entorno)
+        self.assertEqual(proceso.returncode, 0, proceso.stdout[-800:])
+        self.assertIn("salgo del menú", proceso.stdout + proceso.stderr)
+        # el runner se desasó y fallará sin root; deja el log y se limpia
+        self.assertIn("ciclo lanzado en segundo plano", proceso.stdout + proceso.stderr)
+
     def _stub_whiptail(self, td, cola_texto):
         # doble de whiptail: responde desde una cola; cancela (exit 1) cuando
         # se agota (las cancelaciones producen los BSSID vacíos que activan
