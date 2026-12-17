@@ -3,6 +3,16 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.40.8] - 2026-12-17
+### Añadido
+- `wifi-mac` desconecta y deshabilita el supplicant (`wpa_cli disconnect` +
+  `disable`) ANTES de bajar la interfaz y cambiar la MAC. En el banco de
+  pruebas ni `enable`+`reconnect`, ni reiniciar el supplicant, ni rebindear
+  la radio SDIO devolvieron la placa tras cambiar la MAC con la asociación
+  viva (firmware XR819): la prevención es la única vía que queda por probar
+  en esas radios. La cadena de reconexión (1.40.7) sigue detrás por si
+  acaso.
+
 ## [1.40.7] - 2026-12-17
 ### Arreglado
 - Reconexión wpa tras cambio de MAC: el diario del banco de pruebas mostró

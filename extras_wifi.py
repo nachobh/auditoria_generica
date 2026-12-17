@@ -1085,6 +1085,17 @@ def wifi_mac(interfaz=None, mac=None, restaurar=False, seco=False):
                             "off"], stdout=nada, stderr=nada, timeout=15,
                            check=False)
             time.sleep(2)  # NM debe soltar el nl80211 antes del down
+        wpa = shutil.which("wpa_cli")
+        if wpa:
+            # cambiar la MAC con la asociación viva revienta el firmware de
+            # ciertas radios (XR819 de la Orange Pi Zero: la placa queda
+            # aislada hasta reinicio físico): desconectar y deshabilitar el
+            # supplicant ORDENADAMENTE antes de tocar la MAC
+            for orden in ("disconnect", "disable"):
+                subprocess.run([wpa, "-i", interfaz, orden], stdout=nada,
+                               stderr=nada, timeout=15, check=False)
+            _evento(f"wifi-mac {interfaz}: supplicant desconectado y "
+                    "deshabilitado antes del cambio")
         subprocess.run([ip, "link", "set", interfaz, "down"], stdout=nada,
                        stderr=nada, timeout=15, check=False)
         cambio = subprocess.run([ip, "link", "set", interfaz, "address",
