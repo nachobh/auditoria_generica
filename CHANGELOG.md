@@ -3,6 +3,24 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.37.0] - 2026-12-17
+### Añadido
+- **`wifi-conectar` (WiFi · Tarjeta de red → 6)**: conexión manual a una red
+  WiFi por nmcli (SSID con «escanear» incluido, contraseña sin eco —también
+  en caja de contraseña en los cuatro menús gráficos—) que **graba un guion
+  `.sh` de reconexión** (por defecto `~/wifi-<ssid>.sh`, modo 700, dueño el
+  usuario bajo sudo). El guion se escribe ANTES de conectar: si la sesión
+  SSH cae al cambiar de red, ya está en disco; el módulo avisa de que la
+  sesión caerá si la interfaz elegida es la de la ruta por defecto y
+  recuerda que hay que reconectar el SSH. El guion reintenta y verifica el
+  perfil activo durante `--espera` s. CLI: `--tipo wifi-conectar --ssid X
+  [--pass *** [--interfaz I] [--script R] [--espera N]`.
+- `preguntar_password`/`ui_preguntar_password`: contraseña sin eco en
+  consola y `--passwordbox`/`--hide-text`/`--password` en la GUI.
+### Cambiado
+- El «comando equivalente» del menú enmascara el valor de `--pass`
+  (imprime `«contraseña»`) para no dejarla en pantalla ni en el historial.
+
 ## [1.36.0] - 2026-12-17
 ### Añadido
 - **Política de secretos elegible por el usuario**: al entrar en el menú

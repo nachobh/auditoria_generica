@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.36.0"
+VERSION="1.37.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -156,6 +156,7 @@ alias_modo(){
     mac) printf 'wifi-mac';;
     vivo|escaneo-vivo) printf 'live-scan';;
     reset) printf 'wifi-reset';;
+    conectar) printf 'wifi-conectar';;
     pmkid) printf 'wifi-pmkid';;
     deauth) printf 'wifi-deauth';;
     mitm) printf 'mitm-arp';;
@@ -192,7 +193,7 @@ alias_modo(){
 
 es_modo_extra(){
   case "$(alias_modo "$1")" in
-    web-login|web-sqli|web-basic|zip-conocido|pdf-permisos|wifi-wps-pin|wifi-pmkid|wifi-deauth|wifi-wps-scan|wifi-monitor|wifi-reset|wifi-mac|live-scan|wifi-escanear|wifi-wpsplinter|wpsplinter-probar|firmware-yara|wifi-wep|wifi-wpa3|wifi-evil-twin|wifi-evil-capture|wifi-enterprise|wifi-krack|wps-pins|ble-recon|sdr-check|php-audit|php-checklist|php-cve|php-static|web-owasp|node2shell|litellm-check|java-audit|sshole|mitm-arp|ssh-brute|ftp-brute|cred-scan|wasm) return 0;;
+    web-login|web-sqli|web-basic|zip-conocido|pdf-permisos|wifi-wps-pin|wifi-pmkid|wifi-deauth|wifi-wps-scan|wifi-monitor|wifi-reset|wifi-conectar|wifi-mac|live-scan|wifi-escanear|wifi-wpsplinter|wpsplinter-probar|firmware-yara|wifi-wep|wifi-wpa3|wifi-evil-twin|wifi-evil-capture|wifi-enterprise|wifi-krack|wps-pins|ble-recon|sdr-check|php-audit|php-checklist|php-cve|php-static|web-owasp|node2shell|litellm-check|java-audit|sshole|mitm-arp|ssh-brute|ftp-brute|cred-scan|wasm) return 0;;
     captura-wifi|captura-wps|reaver-largo|mascara-larga|variantes|demo|test|cert-crack|dni-utils|osint) return 0;;
     *) return 1;;
   esac
@@ -259,6 +260,11 @@ Tipos (--tipo):
   wifi-reset    reinicia la interfaz WiFi (link down/up + reconexión
                 NetworkManager); con --con-driver llega al rebind del driver
                 PCI, para tarjetas colgadas que no responden a un down/up
+  wifi-conectar conecta a una red WiFi con nmcli (--ssid, --pass; sin --pass
+                pregunta sin eco) y graba un guion .sh (modo 700) para
+                reconectar a mano; si tu sesión va por esa interfaz, avisa
+                de que SSH caerá y hay que reconectar (el guion ya está en
+                disco antes de intentar la conexión)
                 (equivalente a airmon-ng start/stop; --listar para ver
                 interfaces, --accion activar|desactivar, --forzar para
                 tocar la interfaz de tu ruta por defecto)
@@ -493,6 +499,23 @@ ui_preguntar(){
   printf '%s' "${r:-$def}"
 }
 
+ui_preguntar_password(){
+  # caja de contraseña (nunca eco); 141 al cancelar, como preguntar()
+  local r
+  case "$UI" in
+    whiptail|dialog)
+      r=$("$UI" --title "Auditoría de red" --passwordbox "$1" 10 70 \
+          3>&1 1>&2 2>&3) || { printf ''; return 141; };;
+    zenity)
+      r=$(zenity --title "Auditoría de red" --text "$1" --entry --hide-text) \
+          || { printf ''; return 141; };;
+    kdialog)
+      r=$(kdialog --title "Auditoría de red" --password "$1") \
+          || { printf ''; return 141; };;
+  esac
+  printf '%s' "$r"
+}
+
 ui_confirmar(){
   case "$UI" in
     whiptail|dialog) "$UI" --title "Auditoría de red" --yesno "$1" 10 70;;
@@ -510,6 +533,18 @@ preguntar(){
   # lo usan para no loopear infinitamente sobre una entrada muerta.
   read -r -p "$1 [$2]: " r || { printf '%s' "$2"; return 141; }
   printf '%s' "${r:-$2}"
+}
+
+preguntar_password(){
+  # contraseña sin eco: read -rs en consola, caja de contraseña en GUI.
+  # Cancelar/EOF devuelve 141 con salida vacía (el llamador decide).
+  if [ "$SI" -eq 1 ]; then printf ''; return 0; fi
+  if [ -e "$(sesion_condenada_file)" ]; then printf ''; return 141; fi
+  if [ "$UI" != consola ]; then ui_preguntar_password "$1"; return; fi
+  local r
+  read -r -s -p "$1: " r || { printf ''; return 141; }
+  printf '\n' >&2
+  printf '%s' "$r"
 }
 
 navegar_capturas(){
@@ -1379,8 +1414,10 @@ resumen_final(){
 mostrar_equivalente(){
   printf '\nComando equivalente para repetir sin el menú:\n'
   printf '  '
-  local a
+  local a ocultar=0
   for a in "$@"; do
+    if [ "$ocultar" -eq 1 ]; then printf '«contraseña» '; ocultar=0; continue; fi
+    if [ "$a" = --pass ]; then printf '%s ' "$a"; ocultar=1; continue; fi
     case "$a" in
       *[!A-Za-z0-9._/:=@%+-]*) printf '%q ' "$a";;
       *) printf '%s ' "$a";;
@@ -1991,7 +2028,7 @@ menu_tarjeta_wifi(){
   local opcion
   while true; do
     printf '\n=== WiFi · Tarjeta de red ===\n'
-    printf '  1) Listar interfaces WiFi y su modo\n  2) Activar modo monitor\n  3) Desactivar modo monitor\n  4) Reiniciar/resetear interfaz (down/up + NM; opcional rebind de driver)\n  5) Cambiar/randomizar/restaurar la MAC\n  0) Volver\n'
+    printf '  1) Listar interfaces WiFi y su modo\n  2) Activar modo monitor\n  3) Desactivar modo monitor\n  4) Reiniciar/resetear interfaz (down/up + NM; opcional rebind de driver)\n  5) Cambiar/randomizar/restaurar la MAC\n  6) Conectar a una red WiFi (manual; deja guion .sh de reconexión)\n  0) Volver\n'
     opcion=$(preguntar 'Opción' 0)
     case "$opcion" in
       0) return 0;;
@@ -2000,6 +2037,7 @@ menu_tarjeta_wifi(){
       3) ejecutar_ronda 27;;
       4) ejecutar_ronda 42;;
       5) ejecutar_ronda 44;;
+      6) ejecutar_ronda 52;;
       *) err "opción desconocida: $opcion";;
     esac
   done
@@ -3182,7 +3220,7 @@ guia(){
   # Requiere que el llamador ya haya fijado OP_GUIA (vía seleccionar_objetivo).
   local op=$OP_GUIA
   case "$op" in
-    6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51)
+    6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52)
       guia_extra "$op"
       return 0;;
   esac
@@ -3390,6 +3428,16 @@ guia_extra(){
       [ -n "$interfaz_reset" ] && parametros+=(--interfaz "$interfaz_reset")
       confirmar '¿Rebind completo del driver PCI (tarjeta entera apaga y enciende)?' \
         && parametros+=(--con-driver);;
+    52)
+      tipo=wifi-conectar
+      interfaz_conex=$(preguntar_interfaz_wifi)
+      [ -n "$interfaz_conex" ] && parametros+=(--interfaz "$interfaz_conex")
+      ssid_red=$(preguntar_ssid)
+      [ -n "$ssid_red" ] && parametros+=(--ssid "$ssid_red")
+      clave_wifi=$(preguntar_password 'Contraseña WiFi (no se ve al escribirla)') || clave_wifi=
+      [ -n "$clave_wifi" ] && parametros+=(--pass "$clave_wifi")
+      ruta_guion=$(preguntar 'Guion .sh a generar (vacío = ~/wifi-<ssid>.sh)' '')
+      [ -n "$ruta_guion" ] && parametros+=(--script "$ruta_guion");;
     44)
       tipo=wifi-mac
       parametros+=(--interfaz "$(preguntar_interfaz_wifi)")
@@ -3956,7 +4004,7 @@ despachar_extra(){
   case "$tipo" in
     web-login|web-sqli|web-basic) modulo=extras_web.py;;
     zip-conocido|pdf-permisos) modulo=extras_archivos.py;;
-    wifi-wps-pin|wifi-pmkid|wifi-deauth|wifi-wps-scan|wifi-monitor|wifi-reset|wifi-mac|wifi-escanear|wifi-wpsplinter|wifi-wep|wifi-wpa3|wifi-evil-twin|wifi-evil-capture|wifi-enterprise|wifi-krack|wps-pins) modulo=extras_wifi.py;;
+    wifi-wps-pin|wifi-pmkid|wifi-deauth|wifi-wps-scan|wifi-monitor|wifi-reset|wifi-conectar|wifi-mac|wifi-escanear|wifi-wpsplinter|wifi-wep|wifi-wpa3|wifi-evil-twin|wifi-evil-capture|wifi-enterprise|wifi-krack|wps-pins) modulo=extras_wifi.py;;
     ble-recon|sdr-check) modulo=extras_rf.py;;
     php-audit|php-checklist|php-cve|php-static) modulo=extras_php.py;;
     node2shell) modulo=extras_node.py;;

@@ -191,7 +191,8 @@ y claves cifradas; Otros incluye SSH,
 credenciales, WASM, MITM y utilidades (demo, variantes y tests).
 
 Dentro de **Auditoría WiFi** hay cuatro bloques: **Tarjeta de red** (listar
-interfaces, activar/desactivar modo monitor), **Escaneo de objetivos**,
+interfaces, activar/desactivar modo monitor, resetear, MAC y **conectar a una
+red WiFi** dejando guion `.sh` de reconexión), **Escaneo de objetivos**,
 **Ataque WPA** (analizar captura, captura dirigida, PMKID, desautenticación) y
 **Ataque WPS** (escaneo pasivo, evidencia, PIN acotado —admite Pixie Dust—,
 PIN prolongado, huella WPSplinter, provocación acotada y triage YARA de
@@ -1323,6 +1324,27 @@ NetworkManager si estaba tumbado y reconexión a los perfiles guardados.
 Con rebind de driver PCI (`--con-driver`) la tarjeta entera se apaga y
 enciende — útil cuando la mt7925 queda colgada tras experimentos con
 monitor/evil twin. No actúa sobre interfaces en modo monitor.
+
+### Conectar a una red WiFi y dejar guion de reconexión (v1.37.0)
+
+En **WiFi · Tarjeta de red → 6) Conectar a una red WiFi**
+(`--tipo wifi-conectar --ssid "MiRed" [--pass *** [--interfaz X]
+[--script ruta] [--espera 25]`):
+
+- Pide la contraseña **sin eco** (en consola `read -s`; en los menús
+  gráficos, caja de contraseña). Si omites `--pass` en CLI y hay terminal,
+  el módulo también la pregunta sin eco.
+- **Primero graba el guion `.sh`** (por defecto `~/wifi-<ssid>.sh`, modo
+  `700`, contraseña en claro) y **después** lanza `nmcli device wifi
+  connect`. Así, aunque la conexión tumbe tu sesión SSH (si conectas por
+  la misma interfaz por la que entras, la IP puede cambiar), el guion ya
+  está en disco: reconéctate por otra ruta o ejecuta el guion al volver.
+  NetworkManager guarda además el perfil y reconecta solo.
+- El guion generado reintenta la conexión y verifica durante `--espera`
+  segundos que el perfil activo de la interfaz es de esa red; sale 0 al
+  conectar, 1 si no.
+- Verificación honesta: si `nmcli` acepta pero el perfil activo no
+  corresponde al SSID, devuelve 1 y lo dice.
 
 ### Navegador de capturas y apartado PHP (v1.6.0)
 

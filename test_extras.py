@@ -28,7 +28,7 @@ MENU = {1: (1, 1), 2: (1, 2), 4: (1, 3), 5: (1, 4), 8: (1, 5), 9: (1, 6),
         34: (2, 5, 5), 35: (2, 5, 6), 36: (2, 5, 7), 37: (2, 5, 8),
         38: (2, 5, 9),
         40: (3, 4, 1), 41: (3, 4, 2),
-        42: (2, 1, 4), 44: (2, 1, 5),
+        42: (2, 1, 4), 44: (2, 1, 5), 52: (2, 1, 6),
         43: (2, 2, 3),
         45: (3, 4, 3), 46: (3, 4, 4), 47: (3, 5), 48: (3, 6), 49: (3, 7), 50: (4, 6),
         10: (3, 1), 17: (3, 2), 11: (3, 3), 15: (4, 1), 24: (4, 2),
@@ -202,7 +202,7 @@ class ExtraTests(unittest.TestCase):
                             'resp=$(head -1 "$STUB_Q" 2>/dev/null)\n'
                             'sed -i "1d" "$STUB_Q" 2>/dev/null\n'
                             'case " $* " in\n'
-                            '  *" --menu "*|*" --inputbox "*|*" --yesno "*) printf "%s\\n" "$resp" >&2;;\n'
+                            '  *" --menu "*|*" --inputbox "*|*" --passwordbox "*|*" --yesno "*) printf "%s\\n" "$resp" >&2;;\n'
                             'esac\nexit 0\n')
             stub.chmod(0o755)
             cola.write_text("n\nn\n2\n0\n0\n")  # n/n: mostrar/guardar secretos
@@ -281,7 +281,7 @@ class ExtraTests(unittest.TestCase):
                             'resp=$(head -1 "$STUB_Q")\n'
                             'sed -i "1d" "$STUB_Q"\n'
                             'case " $* " in\n'
-                            '  *" --menu "*|*" --inputbox "*|*" --yesno "*) printf "%s\\n" "$resp" >&2;;\n'
+                            '  *" --menu "*|*" --inputbox "*|*" --passwordbox "*|*" --yesno "*) printf "%s\\n" "$resp" >&2;;\n'
                             'esac\nexit 0\n')
             stub.chmod(0o755)
             cola.write_text("n\nn\n1\n1\n")  # n/n secretos; Grupo=ficheros → 1 → ruta: cancel
@@ -444,7 +444,7 @@ class ExtraTests(unittest.TestCase):
                         'sed -i "1d" "$STUB_Q"\n'
                         '[ "$resp" = "!" ] && exit 1\n'
                         'case " $* " in\n'
-                        '  *" --menu "*|*" --inputbox "*|*" --yesno "*) printf "%s\\n" "$resp" >&2;;\n'
+                        '  *" --menu "*|*" --inputbox "*|*" --passwordbox "*|*" --yesno "*) printf "%s\\n" "$resp" >&2;;\n'
                         'esac\nexit 0\n')
         stub.chmod(0o755)
         cola.write_text(cola_texto)
@@ -517,7 +517,7 @@ class ExtraTests(unittest.TestCase):
                             'resp=$(head -1 "$STUB_Q")\n'
                             'sed -i "1d" "$STUB_Q"\n'
                             'case " $* " in\n'
-                            '  *" --menu "*|*" --inputbox "*|*" --yesno "*) printf "%s\\n" "$resp" >&2;;\n'
+                            '  *" --menu "*|*" --inputbox "*|*" --passwordbox "*|*" --yesno "*) printf "%s\\n" "$resp" >&2;;\n'
                             'esac\nexit 0\n')
             stub.chmod(0o755)
             # 2=wifi 4=WPS 1=wash | interfaz:1 (usar defecto) canal:"" s:10 |
@@ -806,6 +806,9 @@ class ExtraTests(unittest.TestCase):
                     entradas = f"{opcion}\ny\n\nplan\n"
                 elif opcion == 44:
                     entradas = f"{opcion}\n\n\nplan\n"
+                elif opcion == 52:
+                    entradas = (f"{opcion}\n\nRed Ficticia\nsecreta123\n"
+                                f"\nplan\n")
                 else:
                     entradas = f"{opcion}\n" + "\n" * 6
                 entradas = entrada_menu(opcion, entradas.split("\n", 1)[1])

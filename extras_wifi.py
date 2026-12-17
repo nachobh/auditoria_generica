@@ -2,12 +2,14 @@
 """Pruebas WiFi acotadas: bloqueo WPS PIN y adquisición PMKID autorizada."""
 
 import argparse
+import getpass
 import os
 from pathlib import Path
 import pwd
 import re
 import resource
 import secrets
+import shlex
 import shutil
 import sys
 import signal
@@ -602,6 +604,127 @@ def wifi_monitor(interfaz, accion, forzar=False, seco=False):
           f"{recon} SIN verificar; si no hay red, reconéctate a mano "
           f"(nmcli device connect {base})")
     return 3
+
+
+def wifi_connect(ssid, clave, interfaz=None, script=None, espera=25,
+                 seco=False):
+    """Conecta a una red WiFi por NetworkManager y graba un guion .sh (modo
+    700, contraseña en claro) para reconectar a mano. El guion se escribe
+    ANTES de conectar: si la sesión SSH cae al cambiar de red, el guion ya
+    está en disco y la reconexión es tan fácil como ejecutarlo (o dejar que
+    NetworkManager reconecte solo: el perfil queda guardado).
+    """
+    if not ssid:
+        raise ValueError("falta --ssid")
+    if not 5 <= int(espera) <= 300:
+        raise ValueError("--espera debe estar entre 5 y 300 segundos")
+    if interfaz and not IFACE.fullmatch(interfaz):
+        raise ValueError("interfaz inválida")
+    if not interfaz:
+        disponibles = _interfaces_wifi()
+        if not disponibles:
+            if not seco:
+                raise ValueError("no hay ninguna interfaz WiFi en /sys/class/net")
+            interfaz = "(la WiFi por defecto)"
+        else:
+            predeterminada = _interfaz_predeterminada()
+            interfaz = (predeterminada if predeterminada in disponibles
+                        else disponibles[0])
+    if interfaz != "(la WiFi por defecto)" and \
+            _modo_interfaz(interfaz) == "monitor":
+        raise ValueError(f"'{interfaz}' está en modo monitor; primero "
+                         "wifi-monitor --accion desactivar")
+    destino = Path(script) if script else Path.home() / (
+        "wifi-" + re.sub(r"[^A-Za-z0-9._-]", "_", ssid) + ".sh")
+    if seco:
+        print(f"Plan: conectar {interfaz} a «{ssid}» con nmcli y grabar el "
+              f"guion de reconexión en {destino}")
+        return 0
+    nmcli = shutil.which("nmcli")
+    if not nmcli:
+        raise ValueError("falta nmcli (paquete network-manager)")
+    if os.geteuid() != 0:
+        raise ValueError("requiere sudo")
+    if clave is None:
+        if not sys.stdin.isatty():
+            raise ValueError("falta --pass (o lánzalo en una terminal para "
+                             "escribirla sin eco)")
+        clave = getpass.getpass("Contraseña WiFi: ")
+        if not clave:
+            raise ValueError("la contraseña no puede estar vacía")
+    # 1) el guion va primero: si cambiar de red tumba esta sesión, ya queda
+    #    grabado (contraseña en claro: modo 700 y propiedad del usuario)
+    guion = (
+        "#!/usr/bin/env bash\n"
+        f"# Reconectar a «{ssid}» por {interfaz} — generado por "
+        "kit-auditoria-claves\n"
+        "# Contiene la contraseña en claro: mantén el modo 700.\n"
+        "set -u\n"
+        "nmcli=$(command -v nmcli) || { echo 'falta nmcli' >&2; exit 2; }\n"
+        f"nmcli device wifi connect {shlex.quote(ssid)} password "
+        f"{shlex.quote(clave)} ifname {shlex.quote(interfaz)} || true\n"
+        f"for i in $(seq 1 {int(espera)}); do\n"
+        f"  perfil=$(nmcli -t -f GENERAL.CONNECTION dev show "
+        f"{shlex.quote(interfaz)} 2>/dev/null | cut -d: -f2-)\n"
+        f"  case \"$perfil\" in\n"
+        f"    {shlex.quote(ssid)}*|*{shlex.quote(ssid)}*)\n"
+        f"      echo \"conectado a {ssid} por {interfaz}\"; exit 0;;\n"
+        "  esac\n"
+        "  sleep 1\n"
+        "done\n"
+        f"echo \"no conectado a {ssid} tras {int(espera)} s\" >&2\n"
+        "exit 1\n"
+    )
+    destino.write_text(guion)
+    os.chmod(destino, 0o700)
+    usuario = os.environ.get("SUDO_USER")
+    if os.geteuid() == 0 and usuario:
+        try:
+            pw = pwd.getpwnam(usuario)
+            os.chown(destino, pw.pw_uid, pw.pw_gid)
+        except KeyError:
+            pass
+    # 2) conectar
+    if interfaz == _interfaz_predeterminada():
+        print("[!] tu sesión probablemente vive por esta interfaz: al "
+              "conectar a la red nueva SSH caerá si cambia la IP; "
+              "reconéctate al volver — el guion ya está grabado en "
+              f"{destino}")
+    try:
+        proceso = subprocess.run(
+            [nmcli, "device", "wifi", "connect", ssid, "password", clave,
+             "ifname", interfaz],
+            capture_output=True, text=True, timeout=int(espera) + 20,
+            check=False)
+    except subprocess.TimeoutExpired:
+        print(f"nmcli no respondió en {int(espera) + 20} s; prueba el guion "
+              f"{destino} o wifi-reset")
+        return 3
+    if proceso.returncode != 0:
+        detalle = (proceso.stderr or proceso.stdout).strip().splitlines()
+        print("nmcli rechazó la conexión: "
+              + (detalle[0] if detalle else "sin detalle"))
+        print(f"el guion queda igualmente en {destino}")
+        return 1
+    # 3) verificar: el perfil activo de la interfaz debe ser de esa red
+    perfil = ""
+    try:
+        dev = subprocess.run(
+            [nmcli, "-t", "-f", "GENERAL.CONNECTION", "device", "show",
+             interfaz], capture_output=True, text=True, timeout=15,
+            check=False).stdout
+        perfil = dev.split(":", 1)[-1].strip() if ":" in dev else ""
+    except subprocess.TimeoutExpired:
+        pass
+    if perfil and perfil != "--" and (perfil.startswith(ssid)
+                                      or ssid in perfil):
+        print(f"conectado a «{ssid}» por {interfaz}; "
+              f"guion de reconexión: {destino}")
+        return 0
+    print(f"nmcli aceptó pero el perfil activo de {interfaz} es "
+          f"«{perfil or 'ninguno'}», no «{ssid}»; revisa la señal o ejecuta "
+          f"{destino}")
+    return 1
 
 
 def wifi_reset(interfaz=None, con_driver=False, seco=False):
@@ -1575,6 +1698,16 @@ def main():
                               help="además del down/up, rebind completo del "
                                    "driver PCI (tarjeta colgada)")
     reset_parser.add_argument("--dry-run", action="store_true")
+    connect_parser = sub.add_parser("wifi-conectar")
+    connect_parser.add_argument("--ssid", required=True)
+    connect_parser.add_argument("--pass", dest="clave",
+                                help="sin eco en terminal si se omite")
+    connect_parser.add_argument("--interfaz")
+    connect_parser.add_argument("--script",
+                                help="ruta del guion .sh de reconexión "
+                                     "(por defecto ~/wifi-<ssid>.sh)")
+    connect_parser.add_argument("--espera", type=int, default=25)
+    connect_parser.add_argument("--dry-run", action="store_true")
     mac_parser = sub.add_parser("wifi-mac")
     mac_parser.add_argument("--interfaz")
     mac_parser.add_argument("--mac", help="AA:BB:CC:DD:EE:FF o 'random'")
@@ -1619,6 +1752,9 @@ def main():
         if args.accion == "wifi-mac":
             return wifi_mac(args.interfaz, args.mac, args.restaurar,
                             args.dry_run)
+        if args.accion == "wifi-conectar":
+            return wifi_connect(args.ssid, args.clave, args.interfaz,
+                                args.script, args.espera, args.dry_run)
         if args.accion == "wifi-reset":
             return wifi_reset(args.interfaz, args.con_driver, args.dry_run)
         if args.accion == "wifi-monitor":
