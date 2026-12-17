@@ -248,9 +248,13 @@ canal 0) Volver atrás` — se rellena en el sitio y continúa, o se vuelve al
 menú sin haber tocado el monitor (en la CLI no interactiva se cancela con
 error sin tocar nada; nada de tumbar la red para fallar luego).
 **El escaneo también puede ser diferido.** `Escanear y elegir objetivo`
-pregunta ahora `1) ahora / 2) diferido / 0) cancelar` (lista seleccionable en
-la UI): con `2` el airodump corre dentro del ciclo diferido (monitor solo
-durante el escaneo — unos 20 s de barrido — y red de vuelta al terminar);
+pregunta `1) ahora / 2) diferido / 0) cancelar` (lista seleccionable en la
+UI); y cuando existe una lista guardada de un escaneo anterior aparece
+además `3) usar la última lista guardada (fecha, N AP sin reescanear)`: con
+`3` se elige objetivo de esa lista sin tocar el hardware, aunque el log sea
+viejo y desde cualquier flujo donde escribas `escanear` — no hace falta
+salir a Escaneo → 4. Con `2` el airodump corre dentro del ciclo diferido
+(monitor solo durante el escaneo — unos 20 s de barrido — y red de vuelta al terminar);
 al reconectar, el menú ofrece la lista guardada de ese log (menos de 10 min)
 para elegir objetivo sin reescanear. El ciclo se queda el único dueño del
 monitor: si tu sesión vive por la interfaz escaneada, el menú **sale solo**

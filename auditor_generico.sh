@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.37.0"
+VERSION="1.38.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -1548,9 +1548,21 @@ escanear_objetivo(){
     fi
   fi
   interfaz=$(preguntar_interfaz_wifi 'Interfaz WiFi para escanear' "$por_defecto")
-  printf 'Modo de escaneo:\n  1) ahora (el monitor queda ACTIVO al terminar; si es tu interfaz de internet tu SSH caerá y no volverá hasta desactivarlo)\n  2) diferido (monitor solo durante el escaneo; la red vuelve sola: reconecta y vuelve aquí a usar la lista)\n  0) cancelar\n' >&2
-  r=$(preguntar 'Escaneo (1/2/0)' 1) || return 1
+  # la última lista guardada (diferida o clásica, sin límite de edad) también
+  # vale aquí: reelegir objetivo no debería obligar a salir al menú de escaneo
+  local ultima
+  printf 'Modo de escaneo:\n  1) ahora (el monitor queda ACTIVO al terminar; si es tu interfaz de internet tu SSH caerá y no volverá hasta desactivarlo)\n  2) diferido (monitor solo durante el escaneo; la red vuelve sola: reconecta y vuelve aquí a usar la lista)\n' >&2
+  if ultima=$(escanear_ultima_lista); then
+    printf '  3) usar la última lista guardada (%s, %s AP sin reescanear)\n' \
+      "$(date -r "$ultima" '+%d/%m %H:%M')" "$(grep -c '^AP ' -- "$ultima")" >&2
+  fi
+  printf '  0) cancelar\n' >&2
+  r=$(preguntar "Escaneo (1/2${ultima:+/3}/0)" 1) || return 1
   case "$r" in
+    3) [ -n "${ultima:-}" ] || { err "no hay ninguna lista guardada que reutilizar"; return 1; }
+       refrescar_monitor
+       escanear_elegir "$(grep '^AP ' -- "$ultima")" "${OBJ_MON:-la guardada en el log}"
+       return;;
     2) if [ -n "$(monitor_activo)" ]; then
          err "la interfaz ya está en modo monitor: el diferido no puede armar el suyo; usa 1=ahora o desactiva el monitor antes"
          return 1

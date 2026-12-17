@@ -503,6 +503,29 @@ class ExtraTests(unittest.TestCase):
         self.assertIn("RedGuardada", proceso.stdout)
         self.assertNotIn("escaneando el entorno", proceso.stdout)
 
+    def test_escanear_inline_ofrece_ultima_lista(self):
+        # al responder «escanear» en el prompt de BSSID, el modo de escaneo
+        # ofrece también la última lista guardada (opción 3): reelegir
+        # objetivo sin reescanear desde cualquier flujo, no solo desde
+        # Escaneo → 4
+        with tempfile.TemporaryDirectory() as estado:
+            d = Path(estado) / "monitor_diferido"
+            d.mkdir()
+            viejo = d / "wifi-escanear_clasico_20260101-000000_1_1.log"
+            viejo.write_text("AP 1 F0:81:75:68:B9:E6 6 -40 RedGuardada\n")
+            os.utime(viejo, (time.time() - 7200, time.time() - 7200))
+            entorno = dict(os.environ, AUDITORIA_DIR=estado, XDG_STATE_HOME=estado)
+            proceso = subprocess.run(
+                ["bash", str(AUDITOR)],
+                input="2\n3\n4\n1\nescanear\n1\n3\n1\n\n\n\nplan\n0\n0\n0\n",
+                capture_output=True, text=True, timeout=30, env=entorno)
+        self.assertEqual(proceso.returncode, 0, proceso.stderr)
+        self.assertIn("3) usar la última lista guardada", proceso.stderr)
+        self.assertIn("objetivo en memoria: ESSID='RedGuardada'",
+                      proceso.stderr + proceso.stdout)
+        self.assertNotIn("escaneando el entorno", proceso.stdout)
+        self.assertIn("F0:81:75:68:B9:E6", proceso.stdout + proceso.stderr)
+
     def test_ui_plan_prueba_e_interfaz_son_listas(self):
         # los bloques impresos por stderr (plan/prueba, interfaz monitor con
         # activar/retrasar) deben llegar al búfer de la UI y ofrecerse como

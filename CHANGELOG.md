@@ -3,6 +3,16 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.38.0] - 2026-12-17
+### Añadido
+- El menú «Modo de escaneo» que aparece al escribir `escanear` en cualquier
+  prompt de SSID/BSSID ofrece ahora, cuando existe una lista guardada de un
+  escaneo anterior (diferido o clásico, sin límite de edad), la opción
+  `3) usar la última lista guardada (fecha, N AP sin reescanear)`: se elige
+  objetivo de esa lista sin tocar el hardware, sin necesidad de salir al
+  menú de escaneo → 4. Se muestra también en los menús gráficos (llega al
+  búfer como bloque `N)` seleccionable).
+
 ## [1.37.0] - 2026-12-17
 ### Añadido
 - **`wifi-conectar` (WiFi · Tarjeta de red → 6)**: conexión manual a una red
