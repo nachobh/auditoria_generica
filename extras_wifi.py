@@ -503,6 +503,32 @@ def activar_monitor(interfaz, forzar=False):
     return interfaz
 
 
+def _reconectar_wpa(base):
+    """Reconexión en imágenes SIN NetworkManager (wpa_supplicant pelado o
+    wpa-roam, como las Armbian legacy de la Orange Pi Zero): reasociar hace
+    que wpa_supplicant vuelva a conectar la red guardada tras un cambio de
+    MAC o de modo; después se empuja al cliente DHCP si la imagen no lo
+    hace solo. Devuelve True si wpa_cli aceptó la orden."""
+    wpa_cli = shutil.which("wpa_cli")
+    if not wpa_cli:
+        return False
+    for accion in ("reassociate", "reauthenticate"):
+        r = subprocess.run([wpa_cli, "-i", base, accion],
+                           capture_output=True, text=True, timeout=15,
+                           check=False)
+        if r.returncode == 0 and "FAIL" not in (r.stdout or "").upper():
+            break
+    else:
+        return False
+    for cliente, args in (("dhcpcd", ("-n",)), ("dhclient", ("-1",))):
+        exe = shutil.which(cliente)
+        if exe:
+            subprocess.run([exe, *args, base], capture_output=True,
+                           timeout=30, check=False)
+            break
+    return True
+
+
 def desactivar_monitor(interfaz):
     """Saca la interfaz de modo monitor y devuelve la base gestionada."""
     airmon = shutil.which("airmon-ng")
@@ -535,7 +561,12 @@ def desactivar_monitor(interfaz):
                            capture_output=True, timeout=30, check=False)
         subprocess.run([nmcli, "device", "connect", base], capture_output=True,
                        timeout=15, check=False)
-    return base
+        recon = "se ha pedido a NetworkManager que la reconecte"
+    elif _reconectar_wpa(base):
+        recon = "wpa_supplicant ha reasociado la red guardada (sin 'nmcli')"
+    else:
+        recon = "sin 'nmcli' ni 'wpa_cli' NO se ha podido pedir la reconexión"
+    return base, recon
 
 
 def wifi_monitor(interfaz, accion, forzar=False, seco=False):
@@ -577,7 +608,7 @@ def wifi_monitor(interfaz, accion, forzar=False, seco=False):
               f"cuando termines, desactívala con --tipo monitor --interfaz {monitor} "
               f"--accion desactivar")
         return 0
-    base = desactivar_monitor(interfaz)
+    base, recon = desactivar_monitor(interfaz)
     # no afirmar éxito a ciegas: verificar el modo final de la base Y que la
     # interfaz original no siga en monitor (con airmon-ng la monitora
     # <base>mon desaparece; si persiste, la restauración es falsa aunque
@@ -589,20 +620,17 @@ def wifi_monitor(interfaz, accion, forzar=False, seco=False):
         print(f"AVISO: {sigue} sigue en modo monitor: la restauración NO se "
               f"completó; reintenta --accion desactivar o usa wifi-reset")
         return 3
-    recon = ("se ha pedido a NetworkManager que la reconecte"
-             if shutil.which("nmcli")
-             else "sin 'nmcli' NO se ha podido pedir la reconexión")
     if modo == "managed":
         print(f"Modo monitor desactivado: {base} vuelve a gestionada y {recon}; "
               f"si aun así no tienes red, reconéctate a mano "
-              f"(nmcli device connect {base})")
+              f"(nmcli device connect {base} o wpa_cli -i {base} reassociate)")
         return 0
     # ni monitor ni gestionada confirmada (iw ausente, interfaz desaparecida
     # o consulta fallida): restauración NO verificada → inconcluyente
     print(f"Modo monitor desactivado, pero no se puede confirmar el modo final "
           f"de {base} (falta 'iw' o la interfaz ha cambiado de nombre): "
           f"{recon} SIN verificar; si no hay red, reconéctate a mano "
-          f"(nmcli device connect {base})")
+          f"(nmcli device connect {base} o wpa_cli -i {base} reassociate)")
     return 3
 
 
@@ -851,8 +879,8 @@ def wifi_mac(interfaz=None, mac=None, restaurar=False, seco=False):
                          "usar --restaurar")
     if seco:
         print(f"Plan: fijar MAC de {interfaz} a {objetivo} "
-              "(NM suelto + link down + ip link set address + up + NM "
-              "reconecta)")
+              "(NM suelto si existe + link down + ip link set address + up + "
+              "reconexión NM o wpa_cli)")
         return 0
     if os.geteuid() != 0:
         raise ValueError("requiere sudo")
@@ -900,13 +928,21 @@ def wifi_mac(interfaz=None, mac=None, restaurar=False, seco=False):
                            check=False)
             subprocess.run([nmcli, "device", "connect", interfaz],
                            stdout=nada, stderr=nada, timeout=20, check=False)
+            recon = "NM reconecta con los perfiles guardados"
+        elif _reconectar_wpa(interfaz):
+            recon = ("wpa_supplicant reasociado con las redes guardadas "
+                     "(sin 'nmcli'); si no vuelve la IP, fuerza DHCP: "
+                     f"dhcpcd -n {interfaz} o dhclient -1 {interfaz}")
+        else:
+            recon = ("sin 'nmcli' ni 'wpa_cli' la red NO se reconectará "
+                     f"sola: wpa_cli -i {interfaz} reassociate a mano")
     if cambio.returncode != 0:
         raise ValueError(f"ip link set address falló (¿MAC rechazada por el "
                          f"driver?) para {objetivo}")
     print(f"MAC de {interfaz}: {actual} → {objetivo}")
-    print("NM reconecta con los perfiles guardados; si la red filtra por "
-          "MAC (Filtrado MAC del router), el cambio cortará la conexión "
-          "hasta que la añadas a la lista o restaures con --restaurar")
+    print(f"{recon}; si la red filtra por MAC (Filtrado MAC del router), el "
+          "cambio cortará la conexión hasta que la añadas a la lista o "
+          "restaures con --restaurar")
     return 0
 
 

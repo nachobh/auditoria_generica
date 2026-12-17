@@ -37,6 +37,80 @@ class WifiMonitorTests(unittest.TestCase):
                 rc = extras_wifi.wifi_monitor("wlan0", "desactivar", seco=True)
             self.assertEqual(rc, 0)
 
+    def test_desactivar_sin_nmcli_reasocia_por_wpa(self):
+        # imágenes Armbian legacy (Orange Pi Zero): sin NetworkManager la
+        # reconexión tras desactivar monitor debe hacerla wpa_cli reassociate
+        llamadas = []
+
+        def fake_run(cmd, *a, **k):
+            llamadas.append(list(cmd))
+
+            class R:
+                returncode = 0
+                stdout = ""
+            return R()
+
+        def fake_which(c):
+            return f"/usr/bin/{c}" if c in ("wpa_cli", "dhcpcd", "ip", "iw") else None
+
+        llamadas_modo = {"n": 0}
+
+        def fake_modo(i):
+            if i == "wlan0mon":
+                # monitor durante el guard y el chequeo de desactivar (sin
+                # airmon-ng el primer `if airmon and ...` hace cortocircuito);
+                # tras el down/up la monitora desaparece (None)
+                llamadas_modo["n"] += 1
+                return "monitor" if llamadas_modo["n"] <= 2 else None
+            return "managed"
+
+        with patch.object(extras_wifi.os, "geteuid", return_value=0), \
+             patch.object(extras_wifi, "_modo_interfaz", side_effect=fake_modo), \
+             patch.object(extras_wifi, "_interfaces_wifi", return_value=["wlan0"]), \
+             patch.object(extras_wifi.shutil, "which", side_effect=fake_which), \
+             patch.object(extras_wifi.subprocess, "run", side_effect=fake_run):
+            salida = io.StringIO()
+            with redirect_stdout(salida):
+                rc = extras_wifi.wifi_monitor("wlan0mon", "desactivar")
+        self.assertEqual(rc, 0, salida.getvalue())
+        self.assertIn(["/usr/bin/wpa_cli", "-i", "wlan0", "reassociate"],
+                      llamadas)
+        self.assertIn(["/usr/bin/dhcpcd", "-n", "wlan0"], llamadas)
+        self.assertIn("reasociado", salida.getvalue())
+
+    def test_wifi_mac_sin_nmcli_reasocia_por_wpa(self):
+        # cambiar la MAC de la interfaz que sostiene el SSH sin nmcli debe
+        # terminar en wpa_cli reassociate, no dejar la placa aislada
+        from unittest.mock import MagicMock
+        llamadas = []
+
+        def fake_run(cmd, *a, **k):
+            llamadas.append(list(cmd))
+
+            class R:
+                returncode = 0
+                stdout = ""
+            return R()
+
+        def fake_which(c):
+            return f"/usr/bin/{c}" if c in ("wpa_cli", "dhcpcd", "ip") else None
+
+        addr = MagicMock()
+        addr.read_text.return_value = "12:42:3e:2f:24:02\n"
+        with patch.object(extras_wifi.os, "geteuid", return_value=0), \
+             patch.object(extras_wifi, "_modo_interfaz", return_value="managed"), \
+             patch.object(extras_wifi, "_interfaces_wifi", return_value=["wlan0"]), \
+             patch.object(extras_wifi, "Path", return_value=addr), \
+             patch.object(extras_wifi.shutil, "which", side_effect=fake_which), \
+             patch.object(extras_wifi.subprocess, "run", side_effect=fake_run):
+            salida = io.StringIO()
+            with redirect_stdout(salida):
+                rc = extras_wifi.wifi_mac("wlan0", "random")
+        self.assertEqual(rc, 0, salida.getvalue())
+        self.assertIn(["/usr/bin/wpa_cli", "-i", "wlan0", "reassociate"],
+                      llamadas)
+        self.assertIn("reasociado", salida.getvalue())
+
     def test_listar_sin_interfaces(self):
         with patch.object(extras_wifi, "_interfaces_wifi", return_value=[]):
             salida = io.StringIO()
@@ -75,7 +149,8 @@ class WifiMonitorTests(unittest.TestCase):
         with patch.object(extras_wifi, "_interfaces_wifi", return_value=["wlan0mon"]), \
              patch.object(extras_wifi, "_interfaz_predeterminada", return_value="wlan9"), \
              patch.object(extras_wifi.os, "geteuid", return_value=0), \
-             patch.object(extras_wifi, "desactivar_monitor", return_value="wlan0"), \
+             patch.object(extras_wifi, "desactivar_monitor",
+                          return_value=("wlan0", "se ha pedido a NetworkManager que la reconecte")), \
              patch.object(extras_wifi, "_modo_interfaz", return_value="monitor"):
             salida = io.StringIO()
             with redirect_stdout(salida):
@@ -88,7 +163,8 @@ class WifiMonitorTests(unittest.TestCase):
         with patch.object(extras_wifi, "_interfaces_wifi", return_value=["wlan0mon"]), \
              patch.object(extras_wifi, "_interfaz_predeterminada", return_value="wlan9"), \
              patch.object(extras_wifi.os, "geteuid", return_value=0), \
-             patch.object(extras_wifi, "desactivar_monitor", return_value="wlan0"), \
+             patch.object(extras_wifi, "desactivar_monitor",
+                          return_value=("wlan0", "se ha pedido a NetworkManager que la reconecte")), \
              patch.object(extras_wifi, "_modo_interfaz", return_value="managed"):
             salida = io.StringIO()
             with redirect_stdout(salida):
@@ -102,7 +178,8 @@ class WifiMonitorTests(unittest.TestCase):
         with patch.object(extras_wifi, "_interfaces_wifi", return_value=["wlan0mon"]), \
              patch.object(extras_wifi, "_interfaz_predeterminada", return_value="wlan9"), \
              patch.object(extras_wifi.os, "geteuid", return_value=0), \
-             patch.object(extras_wifi, "desactivar_monitor", return_value="wlan0"), \
+             patch.object(extras_wifi, "desactivar_monitor",
+                          return_value=("wlan0", "se ha pedido a NetworkManager que la reconecte")), \
              patch.object(extras_wifi, "_modo_interfaz", return_value=None):
             salida = io.StringIO()
             with redirect_stdout(salida):
@@ -116,7 +193,8 @@ class WifiMonitorTests(unittest.TestCase):
         with patch.object(extras_wifi, "_interfaces_wifi", return_value=["wlan0mon"]), \
              patch.object(extras_wifi, "_interfaz_predeterminada", return_value="wlan9"), \
              patch.object(extras_wifi.os, "geteuid", return_value=0), \
-             patch.object(extras_wifi, "desactivar_monitor", return_value="wlan0"), \
+             patch.object(extras_wifi, "desactivar_monitor",
+                          return_value=("wlan0", "sin 'nmcli' ni 'wpa_cli' NO se ha podido pedir la reconexión")), \
              patch.object(extras_wifi, "_modo_interfaz", return_value="managed"), \
              patch.object(extras_wifi.shutil, "which", return_value=None):
             salida = io.StringIO()

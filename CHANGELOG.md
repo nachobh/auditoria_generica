@@ -3,6 +3,21 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.39.2] - 2026-12-17
+### Añadido
+- **Reconexión sin NetworkManager** (imágenes Armbian legacy como la de la
+  Orange Pi Zero, que solo traen `wpa_supplicant`): tras desactivar el modo
+  monitor y tras cambiar la MAC, si no existe `nmcli` el kit ejecuta ahora
+  `wpa_cli -i <base> reassociate` (o `reauthenticate`) y empuja al cliente
+  DHCP (`dhcpcd -n` o `dhclient -1`). Antes la placa se quedaba
+  aislada hasta reinicio físico: la orden de reconectar solo existía para
+  NetworkManager. Los mensajes dicen ahora qué mecanismo se usó y cómo
+  reconectar a mano en cada caso.
+### Cambiado
+- Umbral de los tests de interrupción de escaneo 15 s → 30 s (flaqueaban
+  con la suite completa en paralelo; siguen demostrando que el SIGINT
+  corta en segundos, no a los 600).
+
 ## [1.39.1] - 2026-12-17
 ### Cambiado
 - El vuelco parcial del escaneo pasa a ser **por evento**: se escribe en
