@@ -310,6 +310,60 @@ class ExtraTests(unittest.TestCase):
         self.assertIn("necesita --bssid o --canal", proceso.stderr)
         self.assertNotIn("activando modo monitor", proceso.stdout)
 
+    def _stub_whiptail(self, td, cola_texto):
+        # doble de whiptail: responde desde una cola; cancela (exit 1) cuando
+        # se agota (las cancelaciones producen los BSSID vacíos que activan
+        # el bloque de destino del diferido)
+        stub = Path(td) / "whiptail"
+        cola = Path(td) / "cola"
+        log = Path(td) / "log"
+        stub.write_text('#!/usr/bin/env bash\n'
+                        'printf "%s\\n" "$*" >> "$STUB_LOG"\n'
+                        'if [ ! -s "$STUB_Q" ]; then exit 1; fi\n'
+                        'resp=$(head -1 "$STUB_Q")\n'
+                        'sed -i "1d" "$STUB_Q"\n'
+                        '[ "$resp" = "!" ] && exit 1\n'
+                        'case " $* " in\n'
+                        '  *" --menu "*|*" --inputbox "*|*" --yesno "*) printf "%s\\n" "$resp" >&2;;\n'
+                        'esac\nexit 0\n')
+        stub.chmod(0o755)
+        cola.write_text(cola_texto)
+        return stub, cola, log
+
+    def test_diferido_menu_ofrece_rellenar_destino(self):
+        # en el menú (UI de diálogos), cancelar la caja de BSSID deja el
+        # destino vacío: el diferido debe ofrecer 1) introducir BSSID y
+        # continuar con él (aquí, en sync y sin root, la activación falla
+        # después — lo que prueba que SÍ llegó a lanzar)
+        with tempfile.TemporaryDirectory() as td:
+            self._stub_whiptail(td, "2\n3\n4\n3\n!\n!\n!\n2\n1\n02:11:22:33:44:55\n")
+            entorno = dict(os.environ, AUDITOR_UI="whiptail",
+                           PATH=f"{td}:{os.environ['PATH']}",
+                           STUB_Q=f"{td}/cola", STUB_LOG=f"{td}/log",
+                           XDG_STATE_HOME=td, AUDITORIA_DIR=td,
+                           AUDITOR_MON_BASE="w", AUDITOR_MON_DIFERIDO="sync")
+            proceso = subprocess.run(["bash", str(AUDITOR)], stdin=subprocess.DEVNULL,
+                                     capture_output=True, text=True, timeout=40,
+                                     env=entorno)
+        self.assertIn("necesita un destino", proceso.stderr)
+        self.assertIn("activando modo monitor en w", proceso.stdout)
+
+    def test_diferido_menu_volver_atras_sin_lanzar(self):
+        # 0) Volver atrás en el bloque de destino: ni monitor ni ataque
+        with tempfile.TemporaryDirectory() as td:
+            self._stub_whiptail(td, "2\n3\n4\n3\n!\n!\n!\n2\n0\n")
+            entorno = dict(os.environ, AUDITOR_UI="whiptail",
+                           PATH=f"{td}:{os.environ['PATH']}",
+                           STUB_Q=f"{td}/cola", STUB_LOG=f"{td}/log",
+                           XDG_STATE_HOME=td, AUDITORIA_DIR=td,
+                           AUDITOR_MON_BASE="w", AUDITOR_MON_DIFERIDO="sync")
+            proceso = subprocess.run(["bash", str(AUDITOR)], stdin=subprocess.DEVNULL,
+                                     capture_output=True, text=True, timeout=40,
+                                     env=entorno)
+        self.assertIn("necesita un destino", proceso.stderr)
+        self.assertIn("sin destino; vuelvo al menú", proceso.stderr)
+        self.assertNotIn("activando modo monitor", proceso.stdout)
+
     def test_menu_reelegir_ultima_lista_sin_reescanear(self):
         # tras un ciclo diferido el menú vuelve sin objetivo: la opción 4 de
         # Escaneo reelige desde la última lista guardada (aunque el log no

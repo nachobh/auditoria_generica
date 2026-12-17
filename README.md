@@ -239,9 +239,11 @@ sobrevive a la caída de la sesión y deja su diario en
 `~/auditoria_logs/monitor_diferido/`; tope duro `AUDITOR_MON_DIFERIDO_MAXS`
 segundos, 24 h por defecto). Con **plan** no se toca nada: el ensayo usa la
 base en gestionada. En la CLI es `--interfaz retrasar`. Antes de lanzar el
-ciclo el kit **prevalida** lo que el módulo exigirá después: un ataque
-diferido sin BSSID ni canal se cancela con aviso sin haber tocado el monitor
-(nada de tumbar la red para fallar luego).
+ciclo el kit **prevalida** lo que el módulo exigirá después: si falta el
+destino, el menú ofrece `1) Introducir BSSID (o «escanear») 2) Introducir
+canal 0) Volver atrás` — se rellena en el sitio y continúa, o se vuelve al
+menú sin haber tocado el monitor (en la CLI no interactiva se cancela con
+error sin tocar nada; nada de tumbar la red para fallar luego).
 **El escaneo también puede ser diferido.** `Escanear y elegir objetivo`
 pregunta ahora `1) ahora / 2) diferido / 0) cancelar` (lista seleccionable en
 la UI): con `2` el airodump corre dentro del ciclo diferido (monitor solo

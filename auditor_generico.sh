@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.31.0"
+VERSION="1.32.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -1750,6 +1750,36 @@ mon_diferido_dir(){
   printf '%s/monitor_diferido' "$base_dir"
 }
 
+diferido_faltan_destino(){
+  # ¿el tipo diferido exige destino y los argumentos no traen ni --bssid ni
+  # --canal con valor? (wifi-escanear y el escaneo WPS pasivo no lo exigen)
+  local tipo=$1; shift
+  case "$tipo" in wifi-escanear|wifi-wps-scan) return 1;; esac
+  local prev= v_bssid= v_canal= a
+  for a in "$@"; do
+    case "$prev" in
+      --bssid) v_bssid=$a;;
+      --canal) v_canal=$a;;
+    esac
+    prev=$a
+  done
+  [ -z "$v_bssid" ] && [ -z "$v_canal" ]
+}
+
+param_set(){
+  # param_set <flag> <valor>: fija o reemplaza un parámetro en los
+  # parametros[] de guia_extra (visible por ámbito dinámico de bash); si la
+  # bandera no existe, la añade
+  local flag=$1 valor=$2 k
+  for k in "${!parametros[@]}"; do
+    if [ "${parametros[$k]}" = "$flag" ]; then
+      parametros[$((k+1))]="$valor"
+      return
+    fi
+  done
+  parametros+=("$flag" "$valor")
+}
+
 lanzar_monitor_diferido(){
   # ciclo activar -> prueba -> desactivar+reconectar en proceso DESASADO:
   # al activar el monitor sobre la interfaz que sostiene el SSH, la propia
@@ -1762,23 +1792,12 @@ lanzar_monitor_diferido(){
   local maxs="${AUDITOR_MON_DIFERIDO_MAXS:-86400}"
   # antes de tumbar la red, validar lo que el módulo exigirá después: un
   # ataque sin BSSID ni canal fallaría HABIENDO puesto el monitor (el SSH
-  # caído y la red perdida para nada). wifi-escanear y el escaneo WPS
-  # pasivo no lo necesitan.
-  local k v_canal= v_bssid=
-  case "$tipo" in
-    wifi-escanear|wifi-wps-scan);;
-    *)
-      for k in "${!args[@]}"; do
-        case "${args[$k]}" in
-          --canal) [ $((k+1)) -lt ${#args[@]} ] && v_canal=${args[$((k+1))]};;
-          --bssid) [ $((k+1)) -lt ${#args[@]} ] && v_bssid=${args[$((k+1))]};;
-        esac
-      done
-      if [ -z "$v_canal" ] && [ -z "$v_bssid" ]; then
-        err "lanzamiento diferido cancelado: «$tipo» necesita --bssid o --canal (usa Escanear → elegir objetivo); no se ha tocado el monitor"
-        return 2
-      fi;;
-  esac
+  # caído y la red perdida para nada). El menú guiado ofrece rellenar el
+  # destino antes de llegar aquí; la CLI pura se cancela sin tocar nada.
+  if diferido_faltan_destino "$tipo" "${args[@]}"; then
+    err "lanzamiento diferido cancelado: «$tipo» necesita --bssid o --canal (usa Escanear → elegir objetivo); no se ha tocado el monitor"
+    return 2
+  fi
   dir=$(mon_diferido_dir)
   mkdir -p "$dir" 2>/dev/null || { err "no se puede crear el directorio de logs $dir"; return 2; }
   # el runner lo ejecuta root: mktemp -d da directorio 0700 del ejecutor
@@ -3409,6 +3428,23 @@ guia_extra(){
       done
       aviso "monitor diferido: el plan ensaya con $mon_base en gestionada; la prueba la pondrá en monitor SOLO durante el ataque y la restaurará al terminar"
     else
+      # destino pendiente: ofrecer rellenarlo en el sitio (o volver) en vez
+      # de cancelar en seco — el error duro de lanzar_monitor_diferido queda
+      # como red de seguridad para la CLI no interactiva
+      local r_dest nuevo
+      while diferido_faltan_destino "$tipo" "${parametros[@]}"; do
+        printf 'El lanzamiento diferido necesita un destino («%s» exige BSSID o canal):\n  1) Introducir BSSID (o «escanear» para escanear y elegir)\n  2) Introducir canal\n  0) Volver atrás (no lanzar)\n' "$tipo" >&2
+        r_dest=$(preguntar 'Destino (1/2/0)' 0) || break
+        case "$r_dest" in
+          1) nuevo=$(preguntar_bssid); [ -n "$nuevo" ] && param_set --bssid "$nuevo";;
+          2) nuevo=$(preguntar_canal); [ -n "$nuevo" ] && param_set --canal "$nuevo";;
+          *) break;;
+        esac
+      done
+      if diferido_faltan_destino "$tipo" "${parametros[@]}"; then
+        aviso "lanzamiento diferido cancelado: sin destino; vuelvo al menú sin haber tocado el monitor"
+        return 1
+      fi
       lanzar_monitor_diferido "$tipo" "$mon_base" "${parametros[@]}"
       exit $?
     fi

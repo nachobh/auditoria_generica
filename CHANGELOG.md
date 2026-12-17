@@ -3,6 +3,16 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.32.0] - 2026-12-17
+### Añadido
+- **Destino pendiente, solución en el sitio**: cuando el lanzamiento diferido
+  detecta que faltan BSSID y canal, el menú ya no cancela en seco: ofrece
+  `1) Introducir BSSID (o «escanear») 2) Introducir canal 0) Volver atrás`.
+  Con 1 o 2 rellena el parámetro y continúa el lanzamiento; con 0 (o
+  cancelando) vuelve al menú sin haber tocado el monitor. En la UI de
+  diálogos es una lista seleccionable. La CLI no interactiva mantiene el
+  error duro (rc 2) como red de seguridad.
+
 ## [1.31.0] - 2026-12-17
 ### Añadido
 - **Prevalidación del diferido**: un ataque lanzado con `retrasar` sin BSSID
