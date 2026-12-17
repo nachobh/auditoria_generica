@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.33.0"
+VERSION="1.34.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -105,6 +105,13 @@ trap 'INT=1' INT
 # escaneo deja el monitor puesto a propósito). El runner diferido va en
 # sesión propia (setsid) y no recibe este HUP.
 MON_HUP_HECHO=0
+sesion_condenada_file(){
+  # centinela: el ciclo diferido se lanzó DENTRO de una sustitución de
+  # comando (donde `exit` solo mata el subshell); el menú debe abortar en el
+  # siguiente prompt en vez de seguir preguntando en una sesión condenada
+  printf '%s/.sesion_condenada' "$(mon_diferido_dir)"
+}
+
 runner_dueno_del_monitor(){
   # ¿el monitor puesto es de un runner diferido vivo? (pidfile escrito por el
   # runner; se borra al restaurar). Si responde, el trap HUP del menú NO debe
@@ -493,6 +500,7 @@ ui_confirmar(){
 
 preguntar(){
   if [ "$SI" -eq 1 ]; then printf '%s' "$2"; return; fi
+  if [ -e "$(sesion_condenada_file)" ]; then printf '%s' "${2:-}"; return 141; fi
   if [ "$UI" != consola ]; then ui_preguntar "$1" "${2:-}"; return; fi
   local r
   # EOF (Ctrl-D) imprime el defecto y devuelve 141: los bucles de validación
@@ -552,6 +560,7 @@ ruta_guiada(){
 
 confirmar(){
   if [ "$SI" -eq 1 ]; then return 0; fi
+  if [ -e "$(sesion_condenada_file)" ]; then return 1; fi
   if [ "$UI" != consola ]; then ui_confirmar "$1"; return; fi
   local r
   read -r -p "$1 [s/N]: " r || r=""
@@ -1901,6 +1910,12 @@ exit $rc'
                  | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}' | head -1)
       if [ -n "$ruta_dev" ] && [ "$ruta_dev" = "$base" ]; then
         aviso "tu sesión vive por $base: salgo del menú; la sesión caerá en segundos y la red volverá sola — reconecta cuando el log diga «restaurado»"
+        if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then
+          # dentro de $( ) el exit solo mataría el subshell (y el ataque
+          # seguiría preguntando): dejo centinela para que el menú aborte
+          : > "$(sesion_condenada_file)" 2>/dev/null
+          return 0
+        fi
         exit 0
       fi
     fi
@@ -3120,6 +3135,9 @@ seleccionar_objetivo(){
 }
 
 guia(){
+  # centinela de una ejecución anterior (p. ej. un diferido lanzado y luego
+  # caído): un menú que arranca de nuevo parte limpio
+  rm -f -- "$(sesion_condenada_file)" 2>/dev/null
   # Requiere que el llamador ya haya fijado OP_GUIA (vía seleccionar_objetivo).
   local op=$OP_GUIA
   case "$op" in
@@ -3466,11 +3484,19 @@ guia_extra(){
       # como red de seguridad para la CLI no interactiva
       local r_dest nuevo
       while diferido_faltan_destino "$tipo" "${parametros[@]}"; do
-        printf 'El lanzamiento diferido necesita un destino («%s» exige BSSID o canal):\n  1) Introducir BSSID (o «escanear» para escanear y elegir)\n  2) Introducir canal\n  0) Volver atrás (no lanzar)\n' "$tipo" >&2
-        r_dest=$(preguntar 'Destino (1/2/0)' 0) || break
+        printf 'El lanzamiento diferido necesita un destino («%s» exige BSSID o canal):\n  1) Introducir BSSID (o «escanear» para escanear y elegir)\n  2) Introducir canal\n  3) Elegir de la última lista guardada (sin reescanear)\n  0) Volver atrás (no lanzar)\n' "$tipo" >&2
+        r_dest=$(preguntar 'Destino (1/2/3/0)' 0) || break
         case "$r_dest" in
           1) nuevo=$(preguntar_bssid); [ -n "$nuevo" ] && param_set --bssid "$nuevo";;
           2) nuevo=$(preguntar_canal); [ -n "$nuevo" ] && param_set --canal "$nuevo";;
+          3) if nuevo=$(escanear_ultima_lista); then
+               escanear_elegir "$(grep '^AP ' "$nuevo")" "${OBJ_MON:-la guardada en el log}"
+               [ -n "$OBJ_BSSID" ] && param_set --bssid "$OBJ_BSSID"
+               [ -n "$OBJ_CANAL" ] && param_set --canal "$OBJ_CANAL"
+             else
+               err "no hay ninguna lista guardada: lanza antes un escaneo (Escaneo → 1 o 2)"
+               break
+             fi;;
           *) break;;
         esac
       done
@@ -3483,6 +3509,10 @@ guia_extra(){
     fi
   fi
   mostrar_equivalente "$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")" --tipo "$tipo" "${parametros[@]}"
+  if [ -e "$(sesion_condenada_file)" ]; then
+    aviso "ciclo diferido en marcha: cancelo este ataque. Al reconectar: Escaneo → 4) reelegir objetivo del último escaneo, y repite el ataque (verás además la opción 3 del bloque de destino)"
+    return 1
+  fi
   despachar_extra --tipo "$tipo" "${parametros[@]}"
 }
 

@@ -252,7 +252,14 @@ al reconectar, el menú ofrece la lista guardada de ese log (menos de 10 min)
 para elegir objetivo sin reescanear. El ciclo se queda el único dueño del
 monitor: si tu sesión vive por la interfaz escaneada, el menú **sale solo**
 nada más lanzarlo (la sesión va a caer en segundos de todos modos) y el trap
-de sesión muerta no interfiere con él aunque sobreviva. Además toda lista de
+de sesión muerta no interfiere con él aunque sobreviva. Si lanzas el diferido
+**desde dentro de un ataque** (`escanear` en el prompt del SSID), la sesión
+está condenada igual: el ataque se cancela solo con una guía («reconecta →
+Escaneo → 4) reelegir objetivo → repite el ataque») en vez de seguir
+preguntando en un terminal muerto. Y si lo que falta es el destino (SSID
+ambiguo sin BSSID/canal), el bloque de destino ofrece `3) Elegir de la última
+lista guardada` — escanear y atacar a la vez sin volver a tumbar la red.
+Además toda lista de
 escaneo (clásica o diferida) queda guardada
 y la opción **`4) Reelegir objetivo del último escaneo`** del menú de escaneo
 la reutiliza en cualquier momento, sin límite de edad y sin volver a tocar el

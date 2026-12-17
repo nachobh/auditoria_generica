@@ -340,6 +340,58 @@ class ExtraTests(unittest.TestCase):
         # el runner se desasó y fallará sin root; deja el log y se limpia
         self.assertIn("ciclo lanzado en segundo plano", proceso.stdout + proceso.stderr)
 
+    def test_diferido_destino_elegir_ultima_lista(self):
+        # «escanear+ataque a la vez» sin matar la sesión: el bloque de destino
+        # ofrece 3) elegir de la última lista guardada; al elegir, el ataque
+        # continúa con BSSID y canal rellenos
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td) / "monitor_diferido"
+            d.mkdir()
+            (d / "wifi-escanear_clasico_20260101-000000_1_1.log").write_text(
+                "AP 1 F0:81:75:68:B9:E6 6 -40 RedGuardada\n"
+                "AP 2 02:AA:BB:CC:DD:EE 11 -70 OtraRed\n")
+            self._stub_whiptail(td, "2\n3\n2\n3\nRedPrueba\n5\n2\n3\n1\n")
+            entorno = dict(os.environ, AUDITOR_UI="whiptail",
+                           PATH=f"{td}:{os.environ['PATH']}",
+                           STUB_Q=f"{td}/cola", STUB_LOG=f"{td}/log",
+                           XDG_STATE_HOME=td, AUDITORIA_DIR=td,
+                           AUDITOR_MON_BASE="w", AUDITOR_MON_DIFERIDO="sync")
+            proceso = subprocess.run(["bash", str(AUDITOR)], stdin=subprocess.DEVNULL,
+                                     capture_output=True, text=True, timeout=40,
+                                     env=entorno)
+        self.assertIn("Objetivos vistos", proceso.stdout)
+        self.assertIn("activando modo monitor en w", proceso.stdout)
+
+    def test_diferido_anidado_centinela_aborta_el_ataque(self):
+        # «escanear» dentro del ataque con 2=diferido: el ciclo se lanza y,
+        # como la sesión vive en esa interfaz, el ataque debe ABORTAR con
+        # guía clara (no seguir preguntando «minutos» en una sesión muerta)
+        ruta_dev = subprocess.run(["ip", "-o", "route", "show", "default"],
+                                  capture_output=True, text=True).stdout
+        dev = ""
+        partes = ruta_dev.split()
+        for i, t in enumerate(partes):
+            if t == "dev" and i + 1 < len(partes):
+                dev = partes[i + 1]
+                break
+        if not dev or shutil.which("script") is None:
+            self.skipTest("sin ruta por defecto o sin `script`")
+        with tempfile.TemporaryDirectory() as td:
+            self._stub_whiptail(td, "2\n3\n2\n3\nescanear\n1\n2\n")
+            entorno = dict(os.environ, AUDITOR_UI="whiptail",
+                           PATH=f"{td}:{os.environ['PATH']}",
+                           STUB_Q=f"{td}/cola", STUB_LOG=f"{td}/log",
+                           XDG_STATE_HOME=td, AUDITORIA_DIR=td,
+                           AUDITOR_MON_BASE=dev)
+            proceso = subprocess.run(
+                ["script", "-qec", f"bash {AUDITOR}", "/dev/null"],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                timeout=60, env=entorno)
+        salida = proceso.stdout + proceso.stderr
+        self.assertEqual(proceso.returncode, 0, salida[-800:])
+        self.assertIn("cancelo este ataque", salida)
+        self.assertIn("reelegir objetivo del último escaneo", salida)
+
     def _stub_whiptail(self, td, cola_texto):
         # doble de whiptail: responde desde una cola; cancela (exit 1) cuando
         # se agota (las cancelaciones producen los BSSID vacíos que activan

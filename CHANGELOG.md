@@ -3,6 +3,24 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.34.0] - 2026-12-17
+### Arreglado
+- **Ataque colgado en sesión condenada**: lanzar el diferido desde dentro de
+  un ataque (`escanear` en el prompt del SSID → 2 diferido) ejecutaba el
+  `exit` dentro de una sustitución de comando `$( )`, que solo mata el
+  subshell: el ataque seguía preguntando («Minutos de captura…») en una
+  sesión a punto de caer. Ahora el lanzador deja un **centinela**
+  (`monitor_diferido/.sesion_condenada`) y, al detectarlo, todos los prompts
+  ceden al defecto, el ataque se cancela con guía clara («al reconectar:
+  Escaneo → 4) reelegir objetivo y repite el ataque») y el menú se despide
+  solo. El centinela se limpia al abrir un menú nuevo.
+### Añadido
+- **Escanear+atacar sin matar la sesión**: el bloque de destino diferido
+  ofrece ahora `3) Elegir de la última lista guardada (sin reescanear)` —
+  resuelve el «SSID ambiguo, indica --canal o --bssid» dentro del propio
+  ataque usando la lista del último escaneo (el de la Orange Pi con
+  `MiFibra-casa` en dos BSSIDs era el caso real).
+
 ## [1.33.0] - 2026-12-17
 ### Arreglado
 - **Carrera HUP/runner que dejaba el equipo sin red**: lanzar el escaneo
