@@ -844,8 +844,8 @@ def _conectar_wpa(ssid, clave, interfaz, espera):
                          ("key_mgmt", "WPA-PSK")):
         subprocess.run([wpa_cli, "-i", interfaz, "set_network", red, campo,
                         valor], capture_output=True, timeout=15, check=False)
-    subprocess.run([wpa_cli, "-i", interfaz, "reconfigure"],
-                   capture_output=True, timeout=15, check=False)
+    # OJO: NO hacer reconfigure aquí — recarga el fichero de conf y
+    # DESCARTA la red añadida en runtime (select_network respondería FAIL)
     r = subprocess.run([wpa_cli, "-i", interfaz, "select_network", red],
                        capture_output=True, text=True, timeout=15,
                        check=False)
@@ -944,7 +944,6 @@ def wifi_connect(ssid, clave, interfaz=None, script=None, espera=25,
         "  $wpa_cli -i \"$IFACE\" set_network \"$red\" ssid \"$Q$SSID$Q\"\n"
         "  $wpa_cli -i \"$IFACE\" set_network \"$red\" psk \"$Q$PASS$Q\"\n"
         "  $wpa_cli -i \"$IFACE\" set_network \"$red\" key_mgmt WPA-PSK\n"
-        "  $wpa_cli -i \"$IFACE\" reconfigure\n"
         "  $wpa_cli -i \"$IFACE\" select_network \"$red\"\n"
         "else\n"
         "  echo 'falta nmcli y wpa_cli' >&2; exit 2\n"
