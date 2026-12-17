@@ -3,6 +3,16 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.40.3] - 2026-12-17
+### Arreglado
+- La reconexión wpa ya no se fía de la respuesta de la orden: el diario de
+  la placa de pruebas mostró `reauthenticate → OK` con la placa muerta
+  (reauthenticate es de 802.1X; con WPA2-PSK responde OK y no completa la
+  asociación). Ahora, tras cada orden aceptada, se esperan hasta 8 s a que
+  `wpa_cli status` confirme `wpa_state=COMPLETED`; si no llega, se prueba la
+  siguiente orden (reassociate → reauthenticate → reconnect) y el diario
+  anota el wpa_state visto en cada paso.
+
 ## [1.40.2] - 2026-12-17
 ### Cambiado
 - Cadena de reconexión wpa más robusta (probada en la placa de pruebas:

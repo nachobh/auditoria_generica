@@ -45,9 +45,11 @@ class WifiMonitorTests(unittest.TestCase):
         def fake_run(cmd, *a, **k):
             llamadas.append(list(cmd))
 
+            out = "wpa_state=COMPLETED\n" if "status" in cmd else "OK\n"
+
             class R:
                 returncode = 0
-                stdout = ""
+                stdout = out
             return R()
 
         def fake_which(c):
@@ -86,9 +88,11 @@ class WifiMonitorTests(unittest.TestCase):
         def fake_run(cmd, *a, **k):
             llamadas.append(list(cmd))
 
+            out = "wpa_state=COMPLETED\n" if "status" in cmd else "OK\n"
+
             class R:
                 returncode = 0
-                stdout = ""
+                stdout = out
             return R()
 
         def fake_which(c):
@@ -101,6 +105,41 @@ class WifiMonitorTests(unittest.TestCase):
                       llamadas)
         self.assertIn(["/usr/bin/networkctl", "renew", "wlan0"], llamadas)
 
+    def test_reconectar_no_confia_en_ok_sin_completed(self):
+        # el fallo de hoy en el banco: reauthenticate responde «OK» pero no
+        # completa la asociación; la cadena no debe pararse ahí y debe
+        # llegar hasta reconnect, que es el que reconecta de verdad
+        llamadas = []
+        estado = {"wpa": "DISCONNECTED"}
+
+        def fake_run(cmd, *a, **k):
+            llamadas.append(list(cmd))
+            if "status" in cmd:
+                out = f"wpa_state={estado['wpa']}\n"
+            elif "reconnect" in cmd:
+                estado["wpa"] = "COMPLETED"
+                out = "OK\n"
+            elif "reauthenticate" in cmd:
+                out = "OK\n"  # OK mentiroso: no asocia
+            else:
+                out = "FAIL\n"
+
+            class R:
+                returncode = 0
+                stdout = out
+            return R()
+
+        def fake_which(c):
+            return f"/usr/bin/{c}" if c in ("wpa_cli", "dhcpcd") else None
+
+        with patch.object(extras_wifi.shutil, "which", side_effect=fake_which), \
+             patch.object(extras_wifi.subprocess, "run", side_effect=fake_run), \
+             patch.object(extras_wifi.time, "sleep"):
+            self.assertTrue(extras_wifi._reconectar_wpa("wlan0"))
+        self.assertIn(["/usr/bin/wpa_cli", "-i", "wlan0", "reconnect"],
+                      llamadas)
+        self.assertIn(["/usr/bin/dhcpcd", "-n", "wlan0"], llamadas)
+
     def test_wifi_mac_sin_nmcli_reasocia_por_wpa(self):
         # cambiar la MAC de la interfaz que sostiene el SSH sin nmcli debe
         # terminar en wpa_cli reassociate, no dejar la placa aislada
@@ -110,9 +149,11 @@ class WifiMonitorTests(unittest.TestCase):
         def fake_run(cmd, *a, **k):
             llamadas.append(list(cmd))
 
+            out = "wpa_state=COMPLETED\n" if "status" in cmd else "OK\n"
+
             class R:
                 returncode = 0
-                stdout = ""
+                stdout = out
             return R()
 
         def fake_which(c):

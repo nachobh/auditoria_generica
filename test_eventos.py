@@ -48,9 +48,11 @@ class DiarioEventosTests(unittest.TestCase):
         def fake_run(cmd, *a, **k):
             llamadas.append(list(cmd))
 
+            out = "wpa_state=COMPLETED\n" if "status" in cmd else "OK\n"
+
             class R:
                 returncode = 0
-                stdout = ""
+                stdout = out
             return R()
 
         def fake_which(c):

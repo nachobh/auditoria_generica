@@ -531,23 +531,40 @@ def _reconectar_wpa(base):
         return False
     time.sleep(2)  # tras el link up el supplicant necesita un instante
     # reassociate/reauthenticate fallan FAIL si el supplicant ya se desconectó
-    # solo; reconnect es el que reactiva la conexión automática
+    # solo; reconnect es el que reactiva la conexión automática. Y ojo:
+    # reauthenticate responde «OK» sin completar la asociación (es de
+    # 802.1X; con WPA2-PSK deja el supplicant colgado) — el único criterio
+    # válido es wpa_state=COMPLETED, no lo que dice la orden
+    def _estado_wpa():
+        est = subprocess.run([wpa_cli, "-i", base, "status"],
+                             capture_output=True, text=True, timeout=15,
+                             check=False)
+        return next((l.split("=", 1)[1] for l in (est.stdout or "").splitlines()
+                     if l.startswith("wpa_state=")), "?")
+
+    estado = "?"
     for accion in ("reassociate", "reauthenticate", "reconnect"):
         r = subprocess.run([wpa_cli, "-i", base, accion],
                            capture_output=True, text=True, timeout=15,
                            check=False)
         _evento(f"reconectar {base}: wpa_cli {accion} rc={r.returncode} "
                 f"salida={(r.stdout or '').strip()[:60]!r}")
-        if r.returncode == 0 and "FAIL" not in (r.stdout or "").upper():
+        if r.returncode != 0 or "FAIL" in (r.stdout or "").upper():
+            continue
+        for _ in range(4):  # hasta 8 s a que la asociación termine
+            time.sleep(2)
+            estado = _estado_wpa()
+            if estado == "COMPLETED":
+                break
+        if estado == "COMPLETED":
+            _evento(f"reconectar {base}: {accion} → COMPLETED")
             break
+        _evento(f"reconectar {base}: {accion} aceptada pero "
+                f"wpa_state={estado}; pruebo la siguiente orden")
     else:
+        _evento(f"reconectar {base}: agotadas las tres órdenes "
+                f"(wpa_state={estado})")
         return False
-    est = subprocess.run([wpa_cli, "-i", base, "status"],
-                         capture_output=True, text=True, timeout=15,
-                         check=False)
-    estado_wpa = next((l for l in (est.stdout or "").splitlines()
-                       if l.startswith("wpa_state=")), "wpa_state=?")
-    _evento(f"reconectar {base}: {estado_wpa}")
     for cliente, args in (("dhcpcd", ("-n",)), ("dhclient", ("-1",))):
         exe = shutil.which(cliente)
         if exe:
