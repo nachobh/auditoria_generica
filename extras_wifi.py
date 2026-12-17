@@ -1092,6 +1092,23 @@ def wifi_mac(interfaz=None, mac=None, restaurar=False, seco=False):
     nmcli = shutil.which("nmcli")
     actual = Path(f"/sys/class/net/{interfaz}/address").read_text().strip()
     _evento(f"wifi-mac {interfaz}: {actual} → {objetivo}")
+    # radios con firmware notoriamente frágil al cambio de MAC en runtime
+    # (XR819 de la Orange Pi Zero: el enlace muere hasta nuevo arranque,
+    # con o sin supplicant, por down/up y con la unidad parada). Avisar
+    # antes, no prometer reconexión imposible.
+    try:
+        driver = Path(f"/sys/class/net/{interfaz}/device/driver").resolve().name
+    except OSError:
+        driver = ""
+    if driver == "xradio_wlan":
+        _evento(f"wifi-mac {interfaz}: driver xradio_wlan (XR819) — cambio "
+                "de MAC conocido por tumbar la radio hasta reinicio")
+        print("[!] driver xradio_wlan (XR819): en el banco de pruebas TODOS "
+              "los cambios de MAC en runtime aislaron la placa hasta "
+              "reinicio físico, con supplicant vivo, parado o interfaz "
+              "down. El kit intentará reconectar y el diario dejará fe, "
+              "pero da por hecho que hará falta un reinicio (la MAC "
+              "original vuelve sola al arrancar).")
     with open(os.devnull, "wb") as nada:
         if nmcli:
             subprocess.run([nmcli, "device", "set", interfaz, "managed",

@@ -1379,6 +1379,33 @@ para que puedas saber qué pasó después:
   Tarjeta de red → 7. Como va a disco con `fsync`, sobrevive al apagón: es
   la única evidencia que queda cuando la placa no volvió por SSH.
 
+### Reconexión sin NetworkManager y límite del XR819 (v1.39.2–v1.41.1)
+
+Cuando no existe `nmcli` (imágenes Armbian ligeras), el kit intenta la
+reconexión por capas, cada una anotada en el diario:
+
+1. `wpa_cli` `reassociate` → `reauthenticate` → `reconnect`, **sin fiarse de
+   la respuesta** (tras cada orden aceptada se esperan hasta 8 s a que
+   `wpa_cli status` confirme `wpa_state=COMPLETED`; `reauthenticate`
+   responde `OK` sin completar la asociación en WPA2-PSK).
+2. Empujón de IP según el cliente que exista: `dhcpcd -n` → `dhclient -1` →
+   `networkctl renew/reconfigure`.
+3. Último recurso si sigue sin IPv4: `ifdown`/`ifup` (imágenes ifupdown) o
+   reinicio de la unidad systemd del supplicant, descubierta con
+   `list-units` (`netplan-wpa-<iface>`, `wpa_supplicant@<iface>`).
+
+Con `nmcli` presente el comportamiento es el de siempre (NM reconecta con
+sus perfiles); todo lo anterior es la rama alternativa, sin cambios para
+escritorios NetworkManager.
+
+**Límite medido en el banco (Orange Pi Zero, radio XR819 / `xradio_wlan`)**:
+ningún cambio de MAC en runtime sobrevivió a su aplicación — con supplicant
+vivo, desconectado, parado la unidad o la interfaz down, la radio queda
+muerta hasta reinicio físico (la MAC original vuelve sola al arrancar). El
+kit lo detecta por el driver, **lo avisa antes de intentarlo** y aun así
+lo intenta y lo documenta en el diario. No es limitación del kit: es el
+firmware de esa radio.
+
 ### Navegador de capturas y apartado PHP (v1.6.0)
 
 - En cualquier prompt de ruta de las auditorías WiFi y de ficheros se

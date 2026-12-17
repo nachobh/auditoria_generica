@@ -3,6 +3,22 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.41.1] - 2026-12-18
+### Añadido
+- Aviso honesto en `wifi-mac` cuando el driver es `xradio_wlan` (XR819 de la
+  Orange Pi Zero): el banco de pruebas agotó todas las variantes (supplicant
+  vivo, desconectado, unidad parada, interfaz down) y NINGÚN cambio de MAC
+  aplicado sobrevivió sin reinicio físico. El kit lo detecta, avisa antes de
+  intentarlo, lo anota en el diario y aun así intenta la reconexión.
+- README: matriz de la reconexión por capas sin NetworkManager (wpa_cli con
+  verificación `COMPLETED` → DHCP por capas → ifupdown/restart de unidad) y
+  el límite medido del XR819. Con `nmcli` presente el comportamiento sigue
+  siendo el clásico: todo lo nuevo es la rama alternativa.
+### Nota
+- El experimento final (MAC aplicada con la unidad del supplicant parada)
+  volvió a aislar .74: causa raíz confirmada como firmware de la radio, no
+  del kit.
+
 ## [1.41.0] - 2026-12-17
 ### Añadido
 - `wifi-mac` PARA la unidad systemd que mantiene el supplicant de la
