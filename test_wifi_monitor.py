@@ -78,6 +78,29 @@ class WifiMonitorTests(unittest.TestCase):
         self.assertIn(["/usr/bin/dhcpcd", "-n", "wlan0"], llamadas)
         self.assertIn("reasociado", salida.getvalue())
 
+    def test_reconectar_sin_cliente_dhcp_usa_networkctl(self):
+        # Armbian con systemd-networkd: no hay dhcpcd/dhclient sueltos, el
+        # empujón de IP lo da networkctl renew
+        llamadas = []
+
+        def fake_run(cmd, *a, **k):
+            llamadas.append(list(cmd))
+
+            class R:
+                returncode = 0
+                stdout = ""
+            return R()
+
+        def fake_which(c):
+            return f"/usr/bin/{c}" if c in ("wpa_cli", "networkctl") else None
+
+        with patch.object(extras_wifi.shutil, "which", side_effect=fake_which), \
+             patch.object(extras_wifi.subprocess, "run", side_effect=fake_run):
+            self.assertTrue(extras_wifi._reconectar_wpa("wlan0"))
+        self.assertIn(["/usr/bin/wpa_cli", "-i", "wlan0", "reassociate"],
+                      llamadas)
+        self.assertIn(["/usr/bin/networkctl", "renew", "wlan0"], llamadas)
+
     def test_wifi_mac_sin_nmcli_reasocia_por_wpa(self):
         # cambiar la MAC de la interfaz que sostiene el SSH sin nmcli debe
         # terminar en wpa_cli reassociate, no dejar la placa aislada

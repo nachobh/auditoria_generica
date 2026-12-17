@@ -3,6 +3,13 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.40.1] - 2026-12-17
+### Añadido
+- La reconexión sin nmcli reconoce **systemd-networkd**: si no existe
+  dhcpcd ni dhclient (Armbian con networkd-dispatcher, como la placa de
+  pruebas), empuja la IP con `networkctl renew` y, si falla,
+  `networkctl reconfigure`. Cada intento queda en el diario de eventos.
+
 ## [1.40.0] - 2026-12-17
 ### Añadido
 - **Diario de eventos del kit** (`eventos.log`, junto a los logs de escaneo,

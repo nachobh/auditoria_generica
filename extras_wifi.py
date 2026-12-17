@@ -547,8 +547,22 @@ def _reconectar_wpa(base):
             _evento(f"reconectar {base}: DHCP {cliente} rc={r.returncode}")
             break
     else:
-        _evento(f"reconectar {base}: sin cliente DHCP (dhcpcd/dhclient) a "
-                "quien empujar")
+        # sin cliente suelto: el DHCP puede vivir en systemd-networkd
+        # (Armbian con networkd-dispatcher): renew pide una cesión nueva y
+        # reconfigure rehace la interfaz si la cesión sigue «válida» en vano
+        networkctl = shutil.which("networkctl")
+        if networkctl:
+            for orden in ("renew", "reconfigure"):
+                r = subprocess.run([networkctl, orden, base],
+                                   capture_output=True, timeout=30,
+                                   check=False)
+                _evento(f"reconectar {base}: networkctl {orden} "
+                        f"rc={r.returncode}")
+                if r.returncode == 0:
+                    break
+        else:
+            _evento(f"reconectar {base}: sin cliente DHCP "
+                    "(dhcpcd/dhclient/networkd) a quien empujar")
     return True
 
 
