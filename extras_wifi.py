@@ -1275,6 +1275,9 @@ def wifi_escanear(interfaz, banda="abg", segundos=20, forzar=False, seco=False,
             _evento("wifi-escanear no creó CSV (¿interfaz monitor?)")
             raise ValueError("el escaneo no creó CSV; comprueba la interfaz monitor")
         aps = _ap_del_csv(csvs[-1])
+        # vuelco final con el CSV ya releído: si hubo interrupción, el del
+        # handler pudo escribirse antes de que el CSV existiera
+        _vuelca(fuerza=True)
     print(f"MONITOR {monitor}")
     _evento(f"wifi-escanear fin: {len(aps)} APs en {parcial}")
     if not aps:

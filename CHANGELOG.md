@@ -3,6 +3,14 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.40.6] - 2026-12-17
+### Arreglado
+- Lista parcial tras interrupción (Ctrl+C/SIGTERM): el vuelco del handler de
+  señal competía con la escritura del CSV de airodump y podía guardar 0 APs
+  habiendo ya redes vistas. Ahora, terminada la lectura del CSV, se hace un
+  vuelco final forzado con los APs ya releídos — lo que hay en disco es
+  siempre lo último que se vio.
+
 ## [1.40.5] - 2026-12-17
 ### Añadido
 - Último recurso para imágenes **sin ifupdown** (Armbian con netplan +
