@@ -155,7 +155,7 @@ class WifiConectarWpaTests(unittest.TestCase):
 
         def fake_run(cmd, *a, **k):
             llamadas.append(list(cmd))
-            if "network" in cmd and "add" in cmd:
+            if "add_network" in cmd:
                 out = red + "\n"
             elif "status" in cmd:
                 out = (f"wpa_state={estado}\n"

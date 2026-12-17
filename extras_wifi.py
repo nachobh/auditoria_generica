@@ -818,8 +818,11 @@ def _conectar_wpa(ssid, clave, interfaz, espera):
     if not wpa_cli:
         raise ValueError("falta 'nmcli' (paquete network-manager) y tampoco "
                          "'wpa_cli' (paquete wpasupplicant)")
+    # sintaxis clásica (add_network/set_network/select_network): el
+    # subcomando «network add» es moderno y los wpa_cli viejos (las placas
+    # del banco) responden «Unknown command 'network'»
     try:
-        alta = subprocess.run([wpa_cli, "-i", interfaz, "network", "add"],
+        alta = subprocess.run([wpa_cli, "-i", interfaz, "add_network"],
                               capture_output=True, text=True, timeout=15,
                               check=False)
     except subprocess.TimeoutExpired:
@@ -829,7 +832,7 @@ def _conectar_wpa(ssid, clave, interfaz, espera):
         return 3
     if alta.returncode != 0 or not (alta.stdout or "").strip().isdigit():
         detalle = (alta.stderr or alta.stdout or "").strip().splitlines()
-        _evento(f"wifi-conectar {ssid!r}: wpa_cli network add "
+        _evento(f"wifi-conectar {ssid!r}: wpa_cli add_network "
                 f"rc={alta.returncode} "
                 f"{(detalle[0] if detalle else 'sin detalle')[:80]}")
         print("wpa_cli rechazó la red: "
@@ -934,7 +937,7 @@ def wifi_connect(ssid, clave, interfaz=None, script=None, espera=25,
         "ifname \"$IFACE\" || true\n"
         "elif wpa_cli=$(command -v wpa_cli); then\n"
         "  Q='\"'\n"
-        "  red=$($wpa_cli -i \"$IFACE\" network add) || true\n"
+        "  red=$($wpa_cli -i \"$IFACE\" add_network) || true\n"
         "  case \"$red\" in (*[!0-9]*|'') red=;; esac\n"
         "  [ -n \"$red\" ] || { echo 'falta wpa_supplicant activo en ' "
         "\"$IFACE\" >&2; exit 2; }\n"
