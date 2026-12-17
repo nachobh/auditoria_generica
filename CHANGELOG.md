@@ -3,6 +3,26 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.39.0] - 2026-12-17
+### Añadido
+- **El escaneo guarda la lista cada 10 s y al interrumpir** (Ctrl+C,
+  SIGTERM o SIGHUP — el de la caída del SSH): antes la lista solo se
+  escribía al terminar el escaneo completo, de modo que si perdías la
+  sesión por SSH a mitad se perdía todo. Ahora `wifi-escanear` vuelca lo
+  visto hasta el momento (con `fsync`) cada 10 s y también en el instante
+  de recibir la señal; sin `--guardar-en` lo hace en
+  `~/auditoria_logs/monitor_diferido/wifi-escanear_parcial_<ts>.log`, que
+  el glob de `escanear_ultima_lista` recoge: al reconectar, la opción
+  `3) usar la última lista guardada` ofrece la lista parcial. Ctrl+C
+  responde en ~1 s (el bucle duerme en trozos de un segundo), interrumpe
+  el escaneo limpiamente, avisa «escaneo interrumpido a los N s» y la
+  lista parcial vale para elegir objetivo (rc 0 si hay APs).
+- El menú (`ahora`) pasa `--guardar-en` con la ruta del log final: el
+  parcial y el definitivo son el mismo fichero; si el escaneo falla, el
+  menú avisa de que queda una lista parcial reelegible.
+### Cambiado
+- El plan (`--dry-run`) de `wifi-escanear` anuncia el vuelco periódico.
+
 ## [1.38.0] - 2026-12-17
 ### Añadido
 - El menú «Modo de escaneo» que aparece al escribir `escanear` en cualquier

@@ -938,7 +938,23 @@ def _ap_del_csv(csv_path):
     return sorted(vistos.values(), key=lambda ap: -ap[3])
 
 
-def wifi_escanear(interfaz, banda="abg", segundos=20, forzar=False, seco=False):
+def _dir_listas():
+    # espejo python de mon_diferido_dir(): donde viven los logs de escaneo
+    # legibles por la opción «usar la última lista guardada»
+    base = os.environ.get("AUDITORIA_DIR") or os.environ.get("AUDITOR_LOGS")
+    if base:
+        return Path(base) / "monitor_diferido"
+    if os.geteuid() == 0 and os.environ.get("SUDO_USER"):
+        try:
+            return (Path(pwd.getpwnam(os.environ["SUDO_USER"]).pw_dir)
+                    / "auditoria_logs" / "monitor_diferido")
+        except KeyError:
+            pass
+    return Path.home() / "auditoria_logs" / "monitor_diferido"
+
+
+def wifi_escanear(interfaz, banda="abg", segundos=20, forzar=False, seco=False,
+                  guardar_en=None):
     """Escanea el entorno y lista objetivos numerados para elegir uno.
 
     Si la interfaz no está en modo monitor la activa (con --forzar si es la
@@ -946,6 +962,13 @@ def wifi_escanear(interfaz, banda="abg", segundos=20, forzar=False, seco=False):
     wifi-monitor --accion desactivar lo quita. Imprime una línea
     `MONITOR <interfaz>` y luego `AP <n> <BSSID> <canal> <potencia> <ESSID>`
     por cada red vista, en orden de señal.
+
+    La lista se vuelca a disco cada 10 s y también al recibir
+    Ctrl+C/SIGTERM/SIGHUP (se interrumpe el escaneo y se guarda lo visto
+    hasta ese momento): si tu SSH cae a mitad del escaneo, la lista parcial
+    queda en un `wifi-escanear_parcial_*.log` reelegible con la opción 3.
+    Con --guardar-en se fija la ruta del vuelco (el menú del auditor la
+    usa para que el log final y el parcial sean el mismo fichero).
     """
     if not IFACE.fullmatch(interfaz):
         raise ValueError("interfaz inválida")
@@ -955,7 +978,8 @@ def wifi_escanear(interfaz, banda="abg", segundos=20, forzar=False, seco=False):
         raise ValueError("banda debe ser bg, a o abg")
     if seco:
         print(f"Plan: escanear con {interfaz} (banda {banda}, {segundos}s); "
-              "activar monitor si hace falta y dejarlo activo")
+              "activar monitor si hace falta y dejarlo activo; vuelco "
+              "parcial cada 10 s y al interrumpir")
         return 0
     if _modo_interfaz(interfaz) == "monitor":
         monitor = interfaz
@@ -969,18 +993,66 @@ def wifi_escanear(interfaz, banda="abg", segundos=20, forzar=False, seco=False):
     if os.geteuid() != 0:
         raise ValueError("requiere sudo")
     limitar_captura()
+    if guardar_en:
+        parcial = Path(guardar_en)
+    else:
+        parcial = _dir_listas() / f"wifi-escanear_parcial_{int(time.time())}.log"
+    estado = {"parar": False, "transcurrido": 0, "tmp": ""}  # type: dict
+
+    def _interrumpir(_senal, _marco):
+        estado["parar"] = True
+        try:
+            _vuelca()
+        except Exception:
+            pass
+
+    for senal in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        try:
+            signal.signal(senal, _interrumpir)
+        except (ValueError, OSError):
+            pass
+
+    def _vuelca():
+        # lista parcial al disco: sobrevive a la caída del SSH (lo que hay
+        # en el CSV de airodump es lo que se ha visto hasta ahora)
+        if estado["tmp"] == "":
+            return
+        try:
+            csvs = sorted(Path(estado["tmp"]).glob("scan-*.csv"))
+            aps = _ap_del_csv(csvs[-1]) if csvs else []
+            parcial.parent.mkdir(parents=True, exist_ok=True)
+            with open(parcial, "w", encoding="utf-8") as fh:
+                fh.write(f"MONITOR {monitor}\n")
+                for n, (mac, canal, nombre, potencia) in enumerate(aps, 1):
+                    fh.write(f"AP {n} {mac} {canal} {potencia} {nombre}\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+        except OSError:
+            pass
+
     with tempfile.TemporaryDirectory(prefix="kit-escaneo-") as tmp:
+        estado["tmp"] = tmp
         proceso = subprocess.Popen(
             [airodump, "--band", banda, "--output-format", "csv",
              "--write-interval", "1", "-w", Path(tmp) / "scan", monitor],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            subprocess.run(["sleep", str(segundos)], check=False)
+            while estado["transcurrido"] < segundos and not estado["parar"]:
+                paso = min(10, segundos - estado["transcurrido"])
+                for _ in range(paso):
+                    if estado["parar"]:
+                        break
+                    subprocess.run(["sleep", "1"], check=False)
+                    estado["transcurrido"] += 1
+                _vuelca()
             proceso.terminate()
             proceso.wait(timeout=15)
         finally:
             if proceso.poll() is None:
                 proceso.kill()
+        if estado["parar"]:
+            print(f"[i] escaneo interrumpido a los {estado['transcurrido']} s; "
+                  f"lista parcial en {parcial}")
         csvs = sorted(Path(tmp).glob("scan-*.csv"))
         if not csvs:
             raise ValueError("el escaneo no creó CSV; comprueba la interfaz monitor")
@@ -1636,6 +1708,9 @@ def main():
     scan_parser.add_argument("--segundos", type=int, default=20)
     scan_parser.add_argument("--dry-run", action="store_true")
     escanear_parser = sub.add_parser("wifi-escanear")
+    escanear_parser.add_argument("--guardar-en",
+                                 help="ruta donde volcar la lista parcial "
+                                      "cada 10 s y al interrumpir")
     escanear_parser.add_argument("--interfaz", required=True)
     escanear_parser.add_argument("--banda", choices=("bg", "a", "abg"), default="abg")
     escanear_parser.add_argument("--segundos", type=int, default=20)
@@ -1726,7 +1801,7 @@ def main():
             return wps_scan(args.interfaz, args.canal, args.segundos, args.dry_run)
         if args.accion == "wifi-escanear":
             return wifi_escanear(args.interfaz, args.banda, args.segundos,
-                                 args.forzar, args.dry_run)
+                                 args.forzar, args.dry_run, args.guardar_en)
         if args.accion == "wifi-wpsplinter":
             return wifi_wpsplinter(args.interfaz, args.ssid, args.salida, args.dry_run)
         if args.accion == "wifi-wep":

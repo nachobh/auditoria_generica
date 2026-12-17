@@ -255,6 +255,11 @@ además `3) usar la última lista guardada (fecha, N AP sin reescanear)`: con
 viejo y desde cualquier flujo donde escribas `escanear` — no hace falta
 salir a Escaneo → 4. Con `2` el airodump corre dentro del ciclo diferido
 (monitor solo durante el escaneo — unos 20 s de barrido — y red de vuelta al terminar);
+**la lista se guarda cada 10 s y también al interrumpir** (Ctrl+C o caída
+del SSH: el `SIGHUP` vuelca lo visto a
+`~/auditoria_logs/monitor_diferido/wifi-escanear_parcial_*.log`): al
+reconectar, esa lista parcial aparece en la opción 3 sin haber perdido el
+barrido entero;
 al reconectar, el menú ofrece la lista guardada de ese log (menos de 10 min)
 para elegir objetivo sin reescanear. El ciclo se queda el único dueño del
 monitor: si tu sesión vive por la interfaz escaneada, el menú **sale solo**

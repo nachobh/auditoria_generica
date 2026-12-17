@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.38.0"
+VERSION="1.39.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -1573,13 +1573,19 @@ escanear_objetivo(){
     1) ;;
     *) return 1;;
   esac
-  local -a orden=(python3 "$SCRIPT_DIR/extras_wifi.py" wifi-escanear --interfaz "$interfaz" --forzar)
-  info "escaneando el entorno (unos 20 s)..."
+  local dir_guardado log_guardado
+  dir_guardado=$(mon_diferido_dir)
+  mkdir -p "$dir_guardado" 2>/dev/null
+  log_guardado="$dir_guardado/wifi-escanear_clasico_$(date +%Y%m%d-%H%M%S)_$$_${RANDOM}.log"
+  local -a orden=(python3 "$SCRIPT_DIR/extras_wifi.py" wifi-escanear --interfaz "$interfaz" --forzar
+                  --guardar-en "$log_guardado")
+  info "escaneando el entorno (unos 20 s; la lista se guarda cada 10 s y al interrumpir)..."
   salida=$("${orden[@]}" 2>&1)
   rc=$?
   printf '%s\n' "$salida"
   if [ $rc -ne 0 ]; then
     err "escaneo sin resultados"
+    [ -s "$log_guardado" ] && info "lista parcial guardada en $log_guardado (reelegible con la opción 3)"
     # no dejar tirado al que audita por SSH: si el escaneo falló, el monitor
     # no sirve para nada y la red no va a volver sola
     if [ "$(id -u)" = 0 ] && mon_fallido=$(monitor_activo) && [ -n "$mon_fallido" ]; then
@@ -1592,11 +1598,8 @@ escanear_objetivo(){
   fi
   refrescar_monitor
   # la lista del escaneo se guarda para poder reelegir objetivo sin reescanear
-  # (opción 4 del menú; vale también tras un diferido o desde otra sesión)
-  local dir_guardado log_guardado
-  dir_guardado=$(mon_diferido_dir)
-  mkdir -p "$dir_guardado" 2>/dev/null
-  log_guardado="$dir_guardado/wifi-escanear_clasico_$(date +%Y%m%d-%H%M%S)_$$_${RANDOM}.log"
+  # (opción 4 del menú y opción 3 del propio escaneo; el log final pisa al
+  # parcial que el módulo fue volcando cada 10 s en esta misma ruta)
   if printf '%s\n' "$salida" > "$log_guardado" 2>/dev/null; then
     info "lista guardada en $log_guardado (reelegible con la opción 4)"
   fi
