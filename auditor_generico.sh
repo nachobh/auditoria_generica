@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.34.0"
+VERSION="1.35.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -1838,10 +1838,11 @@ lanzar_monitor_diferido(){
   { printf '#!/usr/bin/env bash\nset -u\n'
     printf 'SCRIPT=%q\n' "$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")"
     printf 'EXTRAS=%q\n' "$SCRIPT_DIR/extras_wifi.py"
-    printf 'BASE=%q\nTIPO=%q\nSENTINELA=%q\nMAXS=%q\nPIDFILE=%q\n' "$base" "$tipo" "@retrasar@$base" "$maxs" "${log%.log}.pid"
+    printf 'BASE=%q\nTIPO=%q\nSENTINELA=%q\nMAXS=%q\nPIDFILE=%q\nLOG=%q\n' "$base" "$tipo" "@retrasar@$base" "$maxs" "${log%.log}.pid" "$log"
     printf 'ARGS=(' ; printf '%q ' "${args[@]}"; printf ')\n'
     printf '%s\n' \
-'echo $$ > "$PIDFILE" 2>/dev/null
+'if [ "${AUDITOR_MON_DIFERIDO:-}" != sync ]; then exec >>"$LOG" 2>&1 </dev/null; fi
+echo $$ > "$PIDFILE" 2>/dev/null
 echo "[diferido] $(date "+%F %T") activando modo monitor en $BASE"
 if ! act=$(timeout 180 python3 "$EXTRAS" wifi-monitor --interfaz "$BASE" --accion activar --forzar); then
   printf "%s\n" "$act"
@@ -1895,10 +1896,31 @@ exit $rc'
       rm -f -- "$runner"; rmdir -- "$rundir" 2>/dev/null
       return 2
     fi
-    setsid nohup bash "$runner" >> "$log" 2>&1 < /dev/null &
+    # setsid NO escapa el cgroup de la sesión SSH: si systemd limpia la sesión
+    # al morir el cliente (KillUserProcesses, o el final normal del login), se
+    # lleva al runner por delante y el equipo se queda en monitor sin nadie
+    # que restaure (así murió la Orange Pi). systemd-run lo lanza en el
+    # manager (de sistema si eres root) y sobrevive a la limpieza.
+    local lanzado=0
+    if [ "${AUDITOR_MON_SYSTEMD:-1}" = 1 ] && command -v systemd-run >/dev/null 2>&1; then
+      if systemd-run --quiet --collect --unit "auditor-diferido-$$-${RANDOM}" \
+           --description="kit-auditoria monitor diferido ($tipo)" \
+           --setenv=HOME="${HOME:-/root}" --setenv=SUDO_USER="${SUDO_USER:-}" \
+           --setenv=PATH="$PATH" --setenv=AUDITORIA_DIR="${AUDITORIA_DIR:-}" \
+           bash "$runner" >/dev/null 2>&1; then
+        lanzado=1
+      fi
+    fi
+    if [ "$lanzado" -eq 0 ]; then
+      setsid nohup bash "$runner" >> "$log" 2>&1 < /dev/null &
+    fi
     aviso "monitor diferido: $base pasará a modo monitor SOLO durante la prueba y volverá a gestionada + reconexión al terminar"
     aviso "si tu SSH o tu internet van por $base, esta sesión caerá al activar: reconéctate cuando el log diga «restaurado»"
-    info "ciclo lanzado en segundo plano (pid $!)"
+    if [ "$lanzado" -eq 1 ]; then
+      info "ciclo lanzado como unidad systemd (sobrevive a la limpieza de esta sesión)"
+    else
+      info "ciclo lanzado en segundo plano (pid $!)"
+    fi
     info "síguelo con: tail -f $log"
     # si esta sesión vive en la base que va a pasar a monitor, está condenada
     # a caer en segundos: salir del menú evita dejar prompts colgados y, sobre
@@ -3118,6 +3140,11 @@ menu_otros(){
 }
 
 seleccionar_objetivo(){
+  # centinela de una ejecución anterior: el menú principal es el punto de
+  # entrada interactivo y lo limpia AQUÍ (en guia() ya sería tarde: el primer
+  # prompt del menú vería el centinela viejo y despacharía el defecto sin
+  # abrir ningún diálogo — así se «murieron» los accesores GUI de la R36S)
+  rm -f -- "$(sesion_condenada_file)" 2>/dev/null
   local grupo
   while true; do
     printf '=== Auditoría guiada ===\n'
@@ -3135,9 +3162,6 @@ seleccionar_objetivo(){
 }
 
 guia(){
-  # centinela de una ejecución anterior (p. ej. un diferido lanzado y luego
-  # caído): un menú que arranca de nuevo parte limpio
-  rm -f -- "$(sesion_condenada_file)" 2>/dev/null
   # Requiere que el llamador ya haya fijado OP_GUIA (vía seleccionar_objetivo).
   local op=$OP_GUIA
   case "$op" in

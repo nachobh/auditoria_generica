@@ -3,6 +3,31 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.35.0] - 2026-12-17
+### Arreglado
+- **Runner diferido asesinado por systemd (muerte de la Orange Pi)**:
+  `setsid nohup` sobrevive a la señal pero NO sale del cgroup de la sesión
+  SSH; al desconectarse el cliente (broken pipe), systemd limpia la sesión y
+  se lleva al runner por delante a media prueba — el equipo se queda en
+  monitor sin nadie que restaure. Ahora el runner se lanza con `systemd-run`
+  (unidad transitoria del manager de sistema/sesión, `--collect`), que
+  sobrevive a la limpieza; si `systemd-run` no está o es rechazado, se
+  mantiene el `setsid nohup` de siempre. `AUDITOR_MON_SYSTEMD=0` lo desactiva
+  (los tests lo usan para no tocar hardware real desde el test suite).
+- **Centinela huérfano que «mató» los accesores GUI de la R36S**: el
+  centinela de sesión condenada se limpiaba dentro de `guia()`, que solo se
+  ejecuta al entrar en una operación; un centinela de una ejecución anterior
+  hacía que el PRIMER prompt del menú devolviera el defecto (0) y el menú se
+  despidiera sin abrir ningún diálogo — los accesores de escritorio parecían
+  muertos. El menú principal (`seleccionar_objetivo`) lo limpia ahora al
+  entrar, antes del primer prompt.
+- El runner en modo `sync` (tests) vuelve a escribir por la salida del
+  guion: el volcado al log que necesita el modo desasado se hace solo cuando
+  corre desasado.
+### Cambiado
+- El aviso de lanzamiento distingue el caso systemd: «ciclo lanzado como
+  unidad systemd (sobrevive a la limpieza de esta sesión)».
+
 ## [1.34.0] - 2026-12-17
 ### Arreglado
 - **Ataque colgado en sesión condenada**: lanzar el diferido desde dentro de

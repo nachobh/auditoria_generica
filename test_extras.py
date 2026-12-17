@@ -328,7 +328,7 @@ class ExtraTests(unittest.TestCase):
             self.skipTest("sin ruta por defecto o sin `script`")
         with tempfile.TemporaryDirectory() as estado:
             entorno = dict(os.environ, XDG_STATE_HOME=estado, AUDITORIA_DIR=estado,
-                           AUDITOR_MON_BASE=dev)
+                           AUDITOR_MON_BASE=dev, AUDITOR_MON_SYSTEMD="0")
             proceso = subprocess.run(
                 ["script", "-qec",
                  f"bash {AUDITOR} --tipo wifi-escanear --interfaz retrasar",
@@ -338,7 +338,7 @@ class ExtraTests(unittest.TestCase):
         self.assertEqual(proceso.returncode, 0, proceso.stdout[-800:])
         self.assertIn("salgo del menú", proceso.stdout + proceso.stderr)
         # el runner se desasó y fallará sin root; deja el log y se limpia
-        self.assertIn("ciclo lanzado en segundo plano", proceso.stdout + proceso.stderr)
+        self.assertIn("ciclo lanzado", proceso.stdout + proceso.stderr)
 
     def test_diferido_destino_elegir_ultima_lista(self):
         # «escanear+ataque a la vez» sin matar la sesión: el bloque de destino
@@ -382,7 +382,7 @@ class ExtraTests(unittest.TestCase):
                            PATH=f"{td}:{os.environ['PATH']}",
                            STUB_Q=f"{td}/cola", STUB_LOG=f"{td}/log",
                            XDG_STATE_HOME=td, AUDITORIA_DIR=td,
-                           AUDITOR_MON_BASE=dev)
+                           AUDITOR_MON_BASE=dev, AUDITOR_MON_SYSTEMD="0")
             proceso = subprocess.run(
                 ["script", "-qec", f"bash {AUDITOR}", "/dev/null"],
                 stdin=subprocess.DEVNULL, capture_output=True, text=True,
@@ -391,6 +391,23 @@ class ExtraTests(unittest.TestCase):
         self.assertEqual(proceso.returncode, 0, salida[-800:])
         self.assertIn("cancelo este ataque", salida)
         self.assertIn("reelegir objetivo del último escaneo", salida)
+
+    def test_menu_limpia_centinela_viejo(self):
+        # un centinela huérfano (p. ej. de un ciclo lanzado y luego caído) no
+        # debe poder «morder» el menú: el menú principal lo limpia al entrar
+        # (así dejaron de responder los accesores GUI de la R36S)
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td) / "monitor_diferido"
+            d.mkdir()
+            (d / ".sesion_condenada").write_text("")
+            entorno = dict(os.environ, XDG_STATE_HOME=td, AUDITORIA_DIR=td)
+            proceso = subprocess.run(["bash", str(AUDITOR)], input="0\n",
+                                     capture_output=True, text=True, timeout=30,
+                                     env=entorno)
+            self.assertEqual(proceso.returncode, 0, proceso.stdout[-400:])
+            self.assertIn("=== Auditoría guiada ===", proceso.stdout)
+            self.assertFalse((d / ".sesion_condenada").exists(),
+                             "el menú debió borrar el centinela huérfano al entrar")
 
     def _stub_whiptail(self, td, cola_texto):
         # doble de whiptail: responde desde una cola; cancela (exit 1) cuando
