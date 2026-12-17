@@ -230,19 +230,28 @@ devuelve al mismo punto. **El modo monitor ya no se desactiva solo** tras los
 escaneos ni tras las capturas dirigidas (`--mantener-monitor`): sólo la
 opción `Tarjeta de red → Desactivar modo monitor` lo quita y reconecta WiFi.
 **Excepción: el monitor diferido.** En cualquier prompt de interfaz monitor
-puedes responder `retrasar` (o `retrasar:<interfaz>` para forzar el adaptador):
+puedes responder `retrasar` (o `retrasar:<interfaz>` para forzar el adaptador;
+en la UI de diálogos es la opción **3) retrasar** de la lista):
 el hardware no se toca al responder y, si eliges **prueba**, el kit lanza un
 ciclo desasado que activa el monitor, ejecuta solo esa prueba, la desactiva y
 reconecta WiFi al terminar (aunque la prueba tumbe el propio SSH: el ciclo
 sobrevive a la caída de la sesión y deja su diario en
 `~/auditoria_logs/monitor_diferido/`; tope duro `AUDITOR_MON_DIFERIDO_MAXS`
 segundos, 24 h por defecto). Con **plan** no se toca nada: el ensayo usa la
-base en gestionada. En la CLI es `--interfaz retrasar`.
+base en gestionada. En la CLI es `--interfaz retrasar`. Antes de lanzar el
+ciclo el kit **prevalida** lo que el módulo exigirá después: un ataque
+diferido sin BSSID ni canal se cancela con aviso sin haber tocado el monitor
+(nada de tumbar la red para fallar luego).
 **El escaneo también puede ser diferido.** `Escanear y elegir objetivo`
-pregunta ahora `1=ahora / 2=diferido`: con `2` el airodump corre dentro del
-ciclo diferido (monitor solo durante el escaneo, red de vuelta al terminar);
-al reconectar, el menú ofrece la lista guardada de ese log (menos de 10 min)
-para elegir objetivo sin reescanear. Y si la sesión que ejecuta el menú muere
+pregunta ahora `1) ahora / 2) diferido / 0) cancelar` (lista seleccionable en
+la UI): con `2` el airodump corre dentro del ciclo diferido (monitor solo
+durante el escaneo, red de vuelta al terminar); al reconectar, el menú ofrece
+la lista guardada de ese log (menos de 10 min) para elegir objetivo sin
+reescanear. Además toda lista de escaneo (clásica o diferida) queda guardada
+y la opción **`4) Reelegir objetivo del último escaneo`** del menú de escaneo
+la reutiliza en cualquier momento, sin límite de edad y sin volver a tocar el
+hardware — pensado para volver al menú tras un ciclo diferido sin objetivo
+elegido. Y si la sesión que ejecuta el menú muere
 (SSH caído, terminal cerrada) con el monitor puesto, el guion lo desactiva y
 pide reconexión antes de morir: ya no queda un equipo inalcanzable que
 reiniciar a mano.

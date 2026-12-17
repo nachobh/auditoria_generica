@@ -6,6 +6,7 @@ import pwd
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -293,6 +294,75 @@ class ExtraTests(unittest.TestCase):
         self.assertEqual(proceso.returncode, 0, proceso.stderr[-800:])
         self.assertEqual(proceso.stdout.count("el fichero no existe"), 0)
         self.assertIn("sin fichero que auditar", proceso.stderr)
+
+    def test_diferido_sin_bssid_ni_canal_no_toca_hardware(self):
+        # un ataque diferido sin BSSID ni canal fallaría DESPUÉS de activar
+        # el monitor (SSH caído y red perdida para nada): la prevalidación
+        # debe cancelarlo antes de tocar nada
+        with tempfile.TemporaryDirectory() as estado:
+            entorno = dict(os.environ, XDG_STATE_HOME=estado, AUDITORIA_DIR=estado,
+                           AUDITOR_MON_BASE="w", AUDITOR_MON_DIFERIDO="sync")
+            proceso = subprocess.run(
+                ["bash", str(AUDITOR), "--tipo", "wifi-deauth", "--interfaz",
+                 "retrasar", "--golpes", "10"],
+                capture_output=True, text=True, timeout=30, env=entorno)
+        self.assertEqual(proceso.returncode, 2)
+        self.assertIn("necesita --bssid o --canal", proceso.stderr)
+        self.assertNotIn("activando modo monitor", proceso.stdout)
+
+    def test_menu_reelegir_ultima_lista_sin_reescanear(self):
+        # tras un ciclo diferido el menú vuelve sin objetivo: la opción 4 de
+        # Escaneo reelige desde la última lista guardada (aunque el log no
+        # tenga la marca «restaurado» ni sea reciente)
+        with tempfile.TemporaryDirectory() as estado:
+            d = Path(estado) / "monitor_diferido"
+            d.mkdir()
+            viejo = d / "wifi-escanear_clasico_20260101-000000_1_1.log"
+            viejo.write_text("AP 1 F0:81:75:68:B9:E6 6 -40 RedGuardada\n")
+            os.utime(viejo, (time.time() - 7200, time.time() - 7200))
+            entorno = dict(os.environ, AUDITORIA_DIR=estado, XDG_STATE_HOME=estado)
+            proceso = subprocess.run(
+                ["bash", str(AUDITOR)], input="2\n2\n4\n1\n0\n0\n0\n",
+                capture_output=True, text=True, timeout=30, env=entorno)
+        self.assertEqual(proceso.returncode, 0, proceso.stderr)
+        self.assertIn("Objetivos vistos", proceso.stdout)
+        self.assertIn("RedGuardada", proceso.stdout)
+        self.assertNotIn("escaneando el entorno", proceso.stdout)
+
+    def test_ui_plan_prueba_e_interfaz_son_listas(self):
+        # los bloques impresos por stderr (plan/prueba, interfaz monitor con
+        # activar/retrasar) deben llegar al búfer de la UI y ofrecerse como
+        # listas seleccionables, no como cajas de texto a teclear
+        with tempfile.TemporaryDirectory() as td:
+            stub = Path(td) / "whiptail"
+            cola = Path(td) / "cola"
+            log = Path(td) / "log"
+            stub.write_text('#!/usr/bin/env bash\n'
+                            'printf "%s\\n" "$*" >> "$STUB_LOG"\n'
+                            'if [ ! -s "$STUB_Q" ]; then exit 1; fi\n'
+                            'resp=$(head -1 "$STUB_Q")\n'
+                            'sed -i "1d" "$STUB_Q"\n'
+                            'case " $* " in\n'
+                            '  *" --menu "*|*" --inputbox "*|*" --yesno "*) printf "%s\\n" "$resp" >&2;;\n'
+                            'esac\nexit 0\n')
+            stub.chmod(0o755)
+            # 2=wifi 4=WPS 1=wash | interfaz:1 (usar defecto) canal:"" s:10 |
+            # accion:1 (plan); luego cancelaciones hasta salir
+            cola.write_text("2\n4\n1\n1\n\n10\n1\n")
+            entorno = dict(os.environ, AUDITOR_UI="whiptail",
+                           PATH=f"{td}:{os.environ['PATH']}",
+                           STUB_Q=str(cola), STUB_LOG=str(log),
+                           XDG_STATE_HOME=td)
+            proceso = subprocess.run(["bash", str(AUDITOR)], stdin=subprocess.DEVNULL,
+                                     capture_output=True, text=True, timeout=40,
+                                     env=entorno)
+            llamadas = log.read_text() if log.exists() else ""
+        self.assertEqual(proceso.returncode, 0, proceso.stderr[-800:])
+        menus = [l for l in llamadas.splitlines() if " --menu " in f" {l} "]
+        self.assertTrue(any("prueba (ejecuta de verdad)" in m for m in menus),
+                        "el bloque plan/prueba no llegó como lista")
+        self.assertTrue(any("retrasar (monitor solo durante la prueba" in m for m in menus),
+                        "el bloque de interfaz monitor no llegó como lista")
 
     def test_lista_wps_extrae_todos_los_aps(self):
         from wps_capture_utils import lista_wps

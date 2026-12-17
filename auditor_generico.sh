@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.30.1"
+VERSION="1.31.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -393,6 +393,10 @@ ui_init(){
     || { err "no se puede crear el búfer de menús"; exit 2; }
   trap ui_buf_cleanup EXIT
   exec > >(tee -a "$AUDITOR_UI_BUF")
+  # muchos prompts (plan/prueba, paso, escaneo) imprimen su bloque por
+  # stderr porque su stdout se captura con $( ): el stderr se espeja TAMBIÉN
+  # al búfer para que esos bloques lleguen como listas seleccionables
+  exec 2> >(tee -a "$AUDITOR_UI_BUF" >&2)
 }
 
 ui_preguntar(){
@@ -1426,6 +1430,18 @@ escanear_diferido_reciente(){
   printf '%s|%s' "$m" "$f"
 }
 
+escanear_ultima_lista(){
+  # la última lista de APs guardada (diferida o clásica), sin límite de
+  # edad: tras un ciclo diferido vuelves al menú sin objetivo elegido y
+  # reescanear costaría otra caída de red; aquí se elige sin tocar hardware
+  local dir f
+  dir=$(mon_diferido_dir)
+  while IFS= read -r f; do
+    grep -q '^AP ' "$f" 2>/dev/null && { printf '%s' "$f"; return 0; }
+  done < <(ls -t "$dir"/wifi-escanear_*.log 2>/dev/null)
+  return 1
+}
+
 escanear_elegir(){
   # presenta la lista de APs (formato del módulo wifi-escanear) y guarda el
   # objetivo elegido en memoria
@@ -1465,7 +1481,8 @@ escanear_objetivo(){
     fi
   fi
   interfaz=$(preguntar_interfaz_wifi 'Interfaz WiFi para escanear (entrará en modo monitor y se quedará en él)' "$por_defecto")
-  r=$(preguntar 'Escaneo: 1=ahora (el monitor queda ACTIVO al terminar; si es tu interfaz de internet tu SSH caerá y no volverá hasta desactivarlo), 2=diferido (monitor solo durante el escaneo; la red vuelve sola: reconecta y vuelve aquí a usar la lista), 0=cancelar' 1) || return 1
+  printf 'Modo de escaneo:\n  1) ahora (el monitor queda ACTIVO al terminar; si es tu interfaz de internet tu SSH caerá y no volverá hasta desactivarlo)\n  2) diferido (monitor solo durante el escaneo; la red vuelve sola: reconecta y vuelve aquí a usar la lista)\n  0) cancelar\n' >&2
+  r=$(preguntar 'Escaneo (1/2/0)' 1) || return 1
   case "$r" in
     2) if [ -n "$(monitor_activo)" ]; then
          err "la interfaz ya está en modo monitor: el diferido no puede armar el suyo; usa 1=ahora o desactiva el monitor antes"
@@ -1495,6 +1512,15 @@ escanear_objetivo(){
     return 1
   fi
   refrescar_monitor
+  # la lista del escaneo se guarda para poder reelegir objetivo sin reescanear
+  # (opción 4 del menú; vale también tras un diferido o desde otra sesión)
+  local dir_guardado log_guardado
+  dir_guardado=$(mon_diferido_dir)
+  mkdir -p "$dir_guardado" 2>/dev/null
+  log_guardado="$dir_guardado/wifi-escanear_clasico_$(date +%Y%m%d-%H%M%S)_$$_${RANDOM}.log"
+  if printf '%s\n' "$salida" > "$log_guardado" 2>/dev/null; then
+    info "lista guardada en $log_guardado (reelegible con la opción 4)"
+  fi
   escanear_elegir "$salida" "$interfaz"
 }
 
@@ -1734,6 +1760,25 @@ lanzar_monitor_diferido(){
   local -a args=("$@")
   local dir ts runner log rc=0
   local maxs="${AUDITOR_MON_DIFERIDO_MAXS:-86400}"
+  # antes de tumbar la red, validar lo que el módulo exigirá después: un
+  # ataque sin BSSID ni canal fallaría HABIENDO puesto el monitor (el SSH
+  # caído y la red perdida para nada). wifi-escanear y el escaneo WPS
+  # pasivo no lo necesitan.
+  local k v_canal= v_bssid=
+  case "$tipo" in
+    wifi-escanear|wifi-wps-scan);;
+    *)
+      for k in "${!args[@]}"; do
+        case "${args[$k]}" in
+          --canal) [ $((k+1)) -lt ${#args[@]} ] && v_canal=${args[$((k+1))]};;
+          --bssid) [ $((k+1)) -lt ${#args[@]} ] && v_bssid=${args[$((k+1))]};;
+        esac
+      done
+      if [ -z "$v_canal" ] && [ -z "$v_bssid" ]; then
+        err "lanzamiento diferido cancelado: «$tipo» necesita --bssid o --canal (usa Escanear → elegir objetivo); no se ha tocado el monitor"
+        return 2
+      fi;;
+  esac
   dir=$(mon_diferido_dir)
   mkdir -p "$dir" 2>/dev/null || { err "no se puede crear el directorio de logs $dir"; return 2; }
   # el runner lo ejecuta root: mktemp -d da directorio 0700 del ejecutor
@@ -1812,13 +1857,22 @@ exit $rc'
 }
 
 preguntar_interfaz_mon(){
-  local r
+  local r def
   refrescar_monitor
   if [ -n "$OBJ_MON" ]; then
-    r=$(preguntar "$1 (o «activar» para volver a ponerla, «retrasar» para ponerla solo durante la prueba)" "$OBJ_MON")
+    def="$OBJ_MON"
+    printf 'Interfaz monitor:\n  1) usar «%s»\n  2) activar (la pone en monitor ahora)\n  3) retrasar (monitor solo durante la prueba; la red vuelve sola)\n' "$def" >&2
+    r=$(preguntar "$1 (1/2/3 o nombre de interfaz)" "$def")
   else
-    r=$(preguntar "$1 — sin monitor activo; «activar» la pone ahora y «retrasar» solo durante la prueba (con recuperación automática)" wlan0mon)
+    def=wlan0mon
+    printf 'Interfaz monitor — sin monitor activo:\n  1) usar «%s»\n  2) activar (la pone en monitor ahora)\n  3) retrasar (monitor solo durante la prueba; la red vuelve sola)\n' "$def" >&2
+    r=$(preguntar "$1 — 1/2/3 o nombre de interfaz" "$def")
   fi
+  case "$r" in
+    1) r=$def;;
+    2) r=activar;;
+    3) r=retrasar;;
+  esac
   case "$r" in
     activar) activar_monitor_aqui; return;;
     # el centinela @retrasar@<base> viaja dentro del valor devuelto porque
@@ -1902,10 +1956,10 @@ menu_otros_ataques(){
 }
 
 menu_escaneo(){
-  local opcion
+  local opcion f_ultima
   while true; do
     printf '\n=== WiFi · Escaneo de objetivos ===\n'
-    printf '  1) Escanear y elegir objetivo (deja el monitor activo)\n  2) Ver objetivo en memoria\n  3) Escaneo vivo por emanación (watch + nmcli, sin monitor; Ctrl-C sale)\n  0) Volver\n'
+    printf '  1) Escanear y elegir objetivo (deja el monitor activo)\n  2) Ver objetivo en memoria\n  3) Escaneo vivo por emanación (watch + nmcli, sin monitor; Ctrl-C sale)\n  4) Reelegir objetivo del último escaneo (lista guardada, sin reescanear)\n  0) Volver\n'
     mostrar_objetivo
     opcion=$(preguntar 'Opción' 0)
     case "$opcion" in
@@ -1913,6 +1967,11 @@ menu_escaneo(){
       1) escanear_objetivo;;
       2) mostrar_objetivo;;
       3) ejecutar_ronda 43;;
+      4) if f_ultima=$(escanear_ultima_lista); then
+           escanear_elegir "$(grep '^AP ' "$f_ultima")" "${OBJ_MON:-la guardada en el log}"
+         else
+           err "aún no hay ninguna lista de escaneo guardada: lanza primero un escaneo (1)"
+         fi;;
       *) err "opción desconocida: $opcion";;
     esac
   done

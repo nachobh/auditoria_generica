@@ -3,6 +3,24 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.31.0] - 2026-12-17
+### Añadido
+- **Prevalidación del diferido**: un ataque lanzado con `retrasar` sin BSSID
+  ni canal se cancela ANTES de activar el monitor (`necesita --bssid o
+  --canal`); antes fallaba después de tumbar la red, con el SSH caído y la
+  prueba sin ejecutar.
+- **`4) Reelegir objetivo del último escaneo`** en el menú de escaneo:
+  reutiliza la última lista guardada (diferida o clásica) sin límite de edad
+  y sin volver a tocar el hardware. Las listas del escaneo clásico ahora se
+  guardan también (`monitor_diferido/wifi-escanear_clasico_*.log`).
+- **Prompts seleccionables en la UI de diálogos**: el stderr se espeja al
+  búfer de la UI, de modo que los bloques impresos por stderr (`plan/prueba`,
+  `paso` de WPSplinter) se ofrecen como listas navegables en vez de caja de
+  texto. El prompt de interfaz monitor y el de modo de escaneo pasan a ser
+  bloques numerados (`1) usar … 2) activar 3) retrasar`;
+  `1) ahora 2) diferido 0) cancelar`); en consola se siguen aceptando las
+  palabras `activar`/`retrasar` y los nombres de interfaz.
+
 ## [1.30.1] - 2026-12-17
 ### Arreglado (revisión de 1.30.0)
 - **Bucle infinito al cancelar una caja de ruta** (guía de ficheros y
