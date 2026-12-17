@@ -3,6 +3,18 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.40.2] - 2026-12-17
+### Cambiado
+- Cadena de reconexión wpa más robusta (probada en la placa de pruebas:
+  `reassociate`/`reauthenticate` devolvían FAIL porque el supplicant ya
+  estaba desconectado): se espera 2 s tras el link up y se añade
+  `wpa_cli reconnect` como tercer intento — es el que reactiva la conexión
+  automática cuando las otras dos fallan.
+### Añadido
+- El diario anota el `wpa_state` del supplicant tras la orden de
+  reconexión (COMPLETED/SCANNING/DISCONNECTED…): la evidencia clave para el
+  post-mortem de una placa que no volvió por SSH.
+
 ## [1.40.1] - 2026-12-17
 ### Añadido
 - La reconexión sin nmcli reconoce **systemd-networkd**: si no existe

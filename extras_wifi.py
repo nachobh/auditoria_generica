@@ -529,7 +529,10 @@ def _reconectar_wpa(base):
     if not wpa_cli:
         _evento(f"reconectar {base}: sin wpa_cli, no se puede reasociar")
         return False
-    for accion in ("reassociate", "reauthenticate"):
+    time.sleep(2)  # tras el link up el supplicant necesita un instante
+    # reassociate/reauthenticate fallan FAIL si el supplicant ya se desconectó
+    # solo; reconnect es el que reactiva la conexión automática
+    for accion in ("reassociate", "reauthenticate", "reconnect"):
         r = subprocess.run([wpa_cli, "-i", base, accion],
                            capture_output=True, text=True, timeout=15,
                            check=False)
@@ -539,6 +542,12 @@ def _reconectar_wpa(base):
             break
     else:
         return False
+    est = subprocess.run([wpa_cli, "-i", base, "status"],
+                         capture_output=True, text=True, timeout=15,
+                         check=False)
+    estado_wpa = next((l for l in (est.stdout or "").splitlines()
+                       if l.startswith("wpa_state=")), "wpa_state=?")
+    _evento(f"reconectar {base}: {estado_wpa}")
     for cliente, args in (("dhcpcd", ("-n",)), ("dhclient", ("-1",))):
         exe = shutil.which(cliente)
         if exe:
