@@ -183,6 +183,54 @@ class WifiMonitorTests(unittest.TestCase):
                       llamadas)
         self.assertIn(["/usr/bin/dhcpcd", "-n", "wlan0"], llamadas)
 
+    def test_wifi_mac_detiene_supplicant_antes_del_cambio(self):
+        # XR819 entra en pánico con cambios de MAC con el supplicant vivo:
+        # la unidad netplan-wpa debe PARARSE antes de tocar la MAC
+        from unittest.mock import MagicMock
+        llamadas = []
+
+        def fake_run(cmd, *a, **k):
+            llamadas.append(list(cmd))
+            if "list-units" in cmd:
+                out = "netplan-wpa-wlan0.service loaded active running\n"
+            elif "status" in cmd:
+                out = "wpa_state=COMPLETED\n"
+            elif "addr" in cmd:
+                out = " inet 192.168.1.51/24 scope global wlan0\n"
+            else:
+                out = "OK\n"
+
+            class R:
+                returncode = 0
+                stdout = out
+            return R()
+
+        def fake_which(c):
+            return f"/usr/bin/{c}" if c in ("wpa_cli", "dhcpcd", "ip",
+                                            "systemctl") else None
+
+        addr = MagicMock()
+        addr.read_text.return_value = "12:42:28:96:72:c9\n"
+        with patch.object(extras_wifi.os, "geteuid", return_value=0), \
+             patch.object(extras_wifi, "_modo_interfaz", return_value="managed"), \
+             patch.object(extras_wifi, "_interfaces_wifi", return_value=["wlan0"]), \
+             patch.object(extras_wifi, "Path", return_value=addr), \
+             patch.object(extras_wifi.shutil, "which", side_effect=fake_which), \
+             patch.object(extras_wifi.time, "sleep"), \
+             patch.object(extras_wifi.subprocess, "run", side_effect=fake_run):
+            salida = io.StringIO()
+            with redirect_stdout(salida):
+                rc = extras_wifi.wifi_mac("wlan0", "random")
+        self.assertEqual(rc, 0, salida.getvalue())
+        paradas = [i for i, c in enumerate(llamadas)
+                   if c == ["/usr/bin/systemctl", "stop",
+                            "netplan-wpa-wlan0.service"]]
+        cambios = [i for i, c in enumerate(llamadas) if "address" in c]
+        self.assertTrue(paradas and cambios,
+                        f"faltan stop/cambio en {llamadas}")
+        self.assertLess(paradas[0], cambios[0],
+                        "el supplicant debe pararse ANTES de cambiar la MAC")
+
     def test_wifi_mac_sin_nmcli_reasocia_por_wpa(self):
         # cambiar la MAC de la interfaz que sostiene el SSH sin nmcli debe
         # terminar en wpa_cli reassociate, no dejar la placa aislada

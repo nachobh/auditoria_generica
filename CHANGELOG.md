@@ -3,6 +3,16 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.41.0] - 2026-12-17
+### Añadido
+- `wifi-mac` PARA la unidad systemd que mantiene el supplicant de la
+  interfaz (`_unidades_supplicant`: `netplan-wpa-<iface>` /
+  `wpa_supplicant@<iface>`, descubiertas con `list-units`) antes de bajar
+  la interfaz y cambiar la MAC: en las placas de pruebas el cambio
+  «preventivo» con el supplicant solo desconectado siguió aislando la
+  placa; queda por probar el cambio con la radio totalmente ociosa. La
+  cadena de reconexión reará la unidad después (restart).
+
 ## [1.40.9] - 2026-12-17
 ### Arreglado
 - `wpa_cli -i X enable` no reactiva nada en las placas de pruebas: esa

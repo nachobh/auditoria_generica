@@ -639,6 +639,26 @@ def _ultimo_recurso_dhcp(base):
     return reiniciar_supplicant(base)
 
 
+def _unidades_supplicant(base):
+    """Unidades systemd que mantienen el wpa_supplicant de la interfaz. El
+    nombre varía por imagen (netplan-wpa-<iface>, wpa_supplicant@<iface>):
+    se descubren con list-units, nunca se adivinan."""
+    systemctl = shutil.which("systemctl")
+    if not systemctl:
+        return []
+    unidades = []
+    lista = subprocess.run([systemctl, "list-units", "--type=service",
+                            "--all", "--no-legend"],
+                           capture_output=True, text=True, timeout=15,
+                           check=False)
+    for linea in (lista.stdout or "").splitlines():
+        nombre = linea.split(None, 1)[0]
+        if (f"netplan-wpa-{base}" in nombre
+                or f"wpa_supplicant@{base}" in nombre):
+            unidades.append(nombre)
+    return unidades
+
+
 def _esperar_ip(base, segundos):
     ip_exe = shutil.which("ip")
     if not ip_exe:
@@ -668,16 +688,7 @@ def reiniciar_supplicant(base):
         _evento(f"reiniciar supplicant {base}: sin systemctl, nada que "
                 "intentar")
         return False
-    unidades = []
-    lista = subprocess.run([systemctl, "list-units", "--type=service",
-                            "--all", "--no-legend"],
-                           capture_output=True, text=True, timeout=15,
-                           check=False)
-    for linea in (lista.stdout or "").splitlines():
-        nombre = linea.split(None, 1)[0]
-        if (f"netplan-wpa-{base}" in nombre
-                or f"wpa_supplicant@{base}" in nombre):
-            unidades.append(nombre)
+    unidades = _unidades_supplicant(base)
     unidades.append("wpa_supplicant")
     for unidad in unidades:
         _evento(f"reiniciar supplicant {base}: systemctl restart {unidad}")
@@ -1098,6 +1109,16 @@ def wifi_mac(interfaz=None, mac=None, restaurar=False, seco=False):
                                stderr=nada, timeout=15, check=False)
             _evento(f"wifi-mac {interfaz}: supplicant desconectado y "
                     "deshabilitado antes del cambio")
+        # última hipótesis en radios que entran en pánico con el cambio de
+        # MAC (XR819): hacerlo con el supplicant PARADO, radio totalmente
+        # ociosa; la cadena de reconexión reará la unidad después
+        systemctl = shutil.which("systemctl")
+        if systemctl:
+            for unidad in _unidades_supplicant(interfaz):
+                subprocess.run([systemctl, "stop", unidad], stdout=nada,
+                               stderr=nada, timeout=30, check=False)
+                _evento(f"wifi-mac {interfaz}: detenido {unidad} antes del "
+                        "cambio (radio ociosa)")
         subprocess.run([ip, "link", "set", interfaz, "down"], stdout=nada,
                        stderr=nada, timeout=15, check=False)
         cambio = subprocess.run([ip, "link", "set", interfaz, "address",
