@@ -112,6 +112,62 @@ class KitTests(unittest.TestCase):
             self.assertIn("verificacion=ok", resultado)
             self.assertNotIn(secreto, resultado)
 
+    def _harness_secreto(self, base, secreto):
+        objetivo = base / "ficticio.xdf"
+        objetivo.write_text("FORMATO FICTICIO\n")
+        lista = base / "lista.txt"
+        lista.write_text(secreto + "\n")
+        verificador = base / "verificador.py"
+        verificador.write_text(
+            "import sys\n"
+            f"sys.exit(0 if sys.argv[1] == {str(objetivo)!r} "
+            f"and sys.argv[2] == {secreto!r} else 1)\n"
+        )
+        return objetivo, lista, verificador
+
+    def test_mostrar_secretos_imprime_pero_no_guarda(self):
+        # --mostrar-secretos: la contraseña hallada se ve en pantalla pero NO
+        # queda en resultado.txt (mostrar y guardar son independientes)
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            secreto = "visible_no_persistida_77$"
+            objetivo, lista, verificador = self._harness_secreto(base, secreto)
+            salida = base / "salida"
+            env = {**os.environ, "AUDITORIA_DIR": str(salida)}
+            proceso = subprocess.run(
+                ["bash", str(SCRIPT), "--tipo", "externo", "--nivel", "1",
+                 "--yes", "--wl", str(lista), "--sin-calibrar",
+                 "--mostrar-secretos",
+                 "--externo-cmd", f"{sys.executable} {verificador} %F %P",
+                 str(objetivo)], env=env, capture_output=True, text=True, timeout=10
+            )
+            self.assertEqual(proceso.returncode, 0, proceso.stderr)
+            self.assertIn(f"CANDIDATO ENCONTRADO: {secreto}", proceso.stdout)
+            trabajos = list(salida.iterdir())
+            resultado = (trabajos[0] / "resultado.txt").read_text()
+            self.assertIn("contrasena=omitida", resultado)
+            self.assertNotIn(secreto, resultado)
+
+    def test_guardar_secretos_muestra_y_guarda(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            secreto = "visible_y_persistida_88$"
+            objetivo, lista, verificador = self._harness_secreto(base, secreto)
+            salida = base / "salida"
+            env = {**os.environ, "AUDITORIA_DIR": str(salida)}
+            proceso = subprocess.run(
+                ["bash", str(SCRIPT), "--tipo", "externo", "--nivel", "1",
+                 "--yes", "--wl", str(lista), "--sin-calibrar",
+                 "--guardar-secretos",
+                 "--externo-cmd", f"{sys.executable} {verificador} %F %P",
+                 str(objetivo)], env=env, capture_output=True, text=True, timeout=10
+            )
+            self.assertEqual(proceso.returncode, 0, proceso.stderr)
+            self.assertIn(f"CANDIDATO ENCONTRADO: {secreto}", proceso.stdout)
+            trabajos = list(salida.iterdir())
+            resultado = (trabajos[0] / "resultado.txt").read_text()
+            self.assertIn(f"contrasena={secreto}", resultado)
+
     def test_argumentos_invalidos_no_crean_salida(self):
         with tempfile.TemporaryDirectory() as td:
             objetivo = Path(td) / "ficticio.xdf"

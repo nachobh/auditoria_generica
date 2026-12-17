@@ -126,9 +126,23 @@ def wps_pin(interfaz, bssid, canal, intentos=3, seco=False, pixie=False):
                 print("Límite temporal alcanzado; prueba WPS inconcluyente")
                 return 3
             registro.seek(0)
-            resumen = registro.read(65536).decode(errors="replace").lower()
+            crudo = registro.read(65536).decode(errors="replace")
+            resumen = crudo.lower()
     if "wps pin:" in resumen or "wpa psk:" in resumen:
-        print("Registro WPS logrado; PIN y contraseña ocultos")
+        if os.environ.get("AUDITOR_MOSTRAR_SECRETOS") == "1":
+            partes = []
+            m_pin = re.search(r"WPS PIN:\s*'([^']*)'", crudo, re.IGNORECASE)
+            m_psk = re.search(r"WPA PSK:\s*'([^']*)'", crudo, re.IGNORECASE)
+            if m_pin:
+                partes.append(f"PIN: {m_pin.group(1)}")
+            if m_psk:
+                partes.append(f"contraseña: {m_psk.group(1)}")
+            print("Registro WPS logrado; "
+                  + (" · ".join(partes) if partes
+                     else "secretos no extraíbles del registro"))
+        else:
+            print("Registro WPS logrado; PIN y contraseña ocultos "
+                  "(--mostrar-secretos para verlos)")
         return 0
     if "rate limiting" in resumen or "locked" in resumen:
         print("Bloqueo o limitación de WPS detectado")

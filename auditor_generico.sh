@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.35.0"
+VERSION="1.36.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -72,6 +72,7 @@ DRY=0
 SI=0
 AMPLIAR=0
 GUARDAR_SECRETOS=0
+MOSTRAR_SECRETOS=0
 SIN_CAL=0
 MAXMIN=0
 WL_ARG=
@@ -353,6 +354,8 @@ Opciones:
   --dry-run                    plan sin motores/verificadores ni archivos nuevos
   --ampliar                    añade PIN cortos y variantes de listas propias
   --guardar-secretos           conserva contraseña, potfiles y logs locales
+  --mostrar-secretos           imprime la contraseña hallada (útil sin
+                               --guardar-secretos; el menú pregunta por ambas)
   --yes                        no pregunta: acepta los valores por defecto
   --sin-calibrar               no mide la velocidad (estimaciones aproximadas)
   --max-min N                  omite trabajos estimados en más de N minutos
@@ -1345,10 +1348,10 @@ resumen_final(){
   local pass ver rc ver_txt fase_publica
   pass=$(cat "$PASSFILE")
   if [ -n "$pass" ]; then
-    if [ "$GUARDAR_SECRETOS" -eq 1 ]; then
+    if [ "$GUARDAR_SECRETOS" -eq 1 ] || [ "$MOSTRAR_SECRETOS" -eq 1 ]; then
       ok "CANDIDATO ENCONTRADO: $pass"
     else
-      ok "CANDIDATO ENCONTRADO (oculto; usa --guardar-secretos sólo en un entorno privado)"
+      ok "CANDIDATO ENCONTRADO (oculto; usa --mostrar-secretos o --guardar-secretos; el menú lo pregunta)"
     fi
     fase_publica=${FASE%%_*}
     case "$FASE" in n1_extra_*|n2_extra_*) fase_publica=$FASE;; esac
@@ -3145,6 +3148,20 @@ seleccionar_objetivo(){
   # prompt del menú vería el centinela viejo y despacharía el defecto sin
   # abrir ningún diálogo — así se «murieron» los accesores GUI de la R36S)
   rm -f -- "$(sesion_condenada_file)" 2>/dev/null
+  # política de secretos: se pregunta SIEMPRE al entrar en el menú (tty real o
+  # diálogos GUI); con stdin pipeado o --yes manda la CLI. Se responde una vez
+  # por sesión y aplica a todos los ataques de esta ejecución.
+  if [ "$SI" -eq 0 ] && { [ -t 0 ] || [ "$UI" != consola ]; }; then
+    if confirmar "¿MOSTRAR la contraseña en pantalla cuando se encuentre? (cuidado si alguien mira la sesión)"; then
+      MOSTRAR_SECRETOS=1
+    fi
+    if confirmar "¿GUARDAR la contraseña hallada en el registro (resultado.txt y pot)? Sólo en entorno privado"; then
+      GUARDAR_SECRETOS=1
+    fi
+  fi
+  if [ "$GUARDAR_SECRETOS" -eq 1 ] || [ "$MOSTRAR_SECRETOS" -eq 1 ]; then
+    export AUDITOR_MOSTRAR_SECRETOS=1
+  fi
   local grupo
   while true; do
     printf '=== Auditoría guiada ===\n'
@@ -3581,6 +3598,7 @@ parsear(){
       --dry-run) DRY=1; shift;;
       --ampliar) AMPLIAR=1; shift;;
       --guardar-secretos) GUARDAR_SECRETOS=1; shift;;
+      --mostrar-secretos) MOSTRAR_SECRETOS=1; shift;;
       --yes|-y) SI=1; shift;;
       --sin-calibrar) SIN_CAL=1; shift;;
       --) shift; break;;
@@ -3787,12 +3805,21 @@ despachar_extra(){
       [ $# -ge 2 ] || { err "falta valor para --tiempo"; exit 2; }
       tiempo=$2
       shift 2
+    elif [ "$1" = --guardar-secretos ]; then
+      GUARDAR_SECRETOS=1; shift
+    elif [ "$1" = --mostrar-secretos ]; then
+      MOSTRAR_SECRETOS=1; shift
     else
       restantes+=("$1")
       shift
     fi
   done
   tipo=$(alias_modo "$tipo")
+  # los módulos leen la política de secretos por entorno (no conocen las
+  # banderas del auditor; mostrar y guardar se responden igual que en el menú)
+  if [ "$GUARDAR_SECRETOS" -eq 1 ] || [ "$MOSTRAR_SECRETOS" -eq 1 ]; then
+    export AUDITOR_MOSTRAR_SECRETOS=1
+  fi
   # --- «--interfaz retrasar[:iface]»: paridad CLI del «retrasar» del menú --
   # solo en modos WiFi que van con monitor; con --dry-run se sustituye por
   # la base resuelta (el módulo valida y imprime su Plan:); sin dry-run el

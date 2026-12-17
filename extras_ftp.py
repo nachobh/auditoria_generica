@@ -61,7 +61,12 @@ def ftp_brute(host, usuario, lista, limite, seco=False):
                 ftp.quit()
             except ftplib.Error:
                 pass
-            print(f"Acceso FTP confirmado tras {hechos} intentos; candidato oculto")
+            if os.environ.get("AUDITOR_MOSTRAR_SECRETOS") == "1":
+                print(f"Acceso FTP confirmado tras {hechos} intentos; "
+                      f"contraseña: {candidato}")
+            else:
+                print(f"Acceso FTP confirmado tras {hechos} intentos; "
+                      "candidato oculto (--mostrar-secretos para verla)")
             return 0
         except ftplib.error_perm:
             hechos += 1

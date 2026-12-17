@@ -94,7 +94,12 @@ def login(url, usuario, lista, limite, seco=False, pausa=1):
             return 3
         hechos += 1
         if any(cookie.name.startswith("wordpress_logged_in_") for cookie in cookies):
-            print(f"Acceso confirmado tras {hechos} intentos; candidato oculto")
+            if os.environ.get("AUDITOR_MOSTRAR_SECRETOS") == "1":
+                print(f"Acceso confirmado tras {hechos} intentos; "
+                      f"contraseña: {candidato}")
+            else:
+                print(f"Acceso confirmado tras {hechos} intentos; "
+                      "candidato oculto (--mostrar-secretos para verla)")
             return 0
         if estado in {403, 429}:
             print(f"Control o bloqueo observado: HTTP {estado} tras {hechos} intentos")
@@ -214,7 +219,12 @@ def basic(url, usuario, lista, limite, seco=False, pausa=1):
                   "requiere confirmación manual; no se declara éxito")
             return 3
         if 200 <= estado <= 299:
-            print(f"Acceso HTTP Basic confirmado tras {hechos} intentos; candidato oculto")
+            if os.environ.get("AUDITOR_MOSTRAR_SECRETOS") == "1":
+                print(f"Acceso HTTP Basic confirmado tras {hechos} intentos; "
+                      f"contraseña: {candidato}")
+            else:
+                print(f"Acceso HTTP Basic confirmado tras {hechos} intentos; "
+                      "candidato oculto (--mostrar-secretos para verla)")
             return 0
         print(f"Estado inesperado {estado} tras {hechos} intentos; resultado inconcluyente")
         return 3

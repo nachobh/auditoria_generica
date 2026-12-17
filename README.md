@@ -9,7 +9,9 @@ RainbowCrack compilable desde la fuente incluida.
 
 > **Uso autorizado.** Este material sirve para auditar sistemas y ficheros propios o
 > para los que tengas autorización expresa por escrito. Por defecto los candidatos
-> hallados se ocultan y los potfiles y logs se borran al terminar.
+> hallados se ocultan y los potfiles y logs se borran al terminar; el menú guiado
+> pregunta al entrar si quieres **mostrar** y/o **guardar** la contraseña cuando se
+> encuentre (CLI: `--mostrar-secretos` / `--guardar-secretos`, independientes entre sí).
 
 Para presentar el proyecto sin credenciales ajenas ni descargas, ejecuta
 `python3 demo_controles.py`. Usa ocho cadenas ficticias definidas en el código;
@@ -340,6 +342,7 @@ puede comprobar un documento Office normal sin comprobar ninguna clave.
 
 Otras opciones: `--dry-run` (plan orientativo sin ejecutar motores ni crear
 archivos), `--ampliar`, `--yes` (sin preguntar), `--guardar-secretos` (conserva salida sensible),
+`--mostrar-secretos` (imprime la contraseña hallada sin conservarla),
 `--max-min N` (omite trabajos estimados sobre N minutos), `--sin-calibrar`
 (estimaciones sin medir), `--wl lista1,lista2` (sustituye niveles 1-2;
 `@todos` = todas las de `wordlists/`),

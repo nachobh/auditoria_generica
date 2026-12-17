@@ -3,6 +3,25 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.36.0] - 2026-12-17
+### Añadido
+- **Política de secretos elegible por el usuario**: al entrar en el menú
+  guiado (tty real o diálogos GUI) se pregunta SIEMPRE, una vez por sesión,
+  si **MOSTRAR** la contraseña en pantalla cuando se encuentre y si
+  **GUARDARLA** en el registro (`resultado.txt` y pot). En CLI son las dos
+  banderas independientes `--mostrar-secretos` y `--guardar-secretos`
+  (aceptadas también en los modos `--tipo`, donde se traducen al entorno
+  `AUDITOR_MOSTRAR_SECRETOS` que leen los módulos). Con `--yes` o stdin
+  pipeado no se pregunta (manda la CLI).
+### Cambiado
+- Donde había un hallazgo oculto, ahora se muestra al responder «sí»: motor
+  offline (`CANDIDATO ENCONTRADO: …`), SSH, FTP, WordPress, HTTP Basic,
+  registro WPS (PIN y PSK extraídos del registro en crudo) y ZipCrypto/bkcrack
+  (claves internas del informe). El mensaje oculto ahora dice cómo verla
+  (`--mostrar-secretos`). Los certificados ya la imprimían siempre.
+- Por defecto (sin responder y sin banderas) el comportamiento sigue siendo
+  el mismo: candidato oculto y `contrasena=omitida` en `resultado.txt`.
+
 ## [1.35.0] - 2026-12-17
 ### Arreglado
 - **Runner diferido asesinado por systemd (muerte de la Orange Pi)**:

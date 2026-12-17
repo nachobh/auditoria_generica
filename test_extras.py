@@ -205,7 +205,7 @@ class ExtraTests(unittest.TestCase):
                             '  *" --menu "*|*" --inputbox "*|*" --yesno "*) printf "%s\\n" "$resp" >&2;;\n'
                             'esac\nexit 0\n')
             stub.chmod(0o755)
-            cola.write_text("2\n0\n0\n")
+            cola.write_text("n\nn\n2\n0\n0\n")  # n/n: mostrar/guardar secretos
             entorno = dict(os.environ, AUDITOR_UI="whiptail",
                            PATH=f"{td}:{os.environ['PATH']}",
                            STUB_Q=str(cola), STUB_LOG=str(log),
@@ -284,7 +284,7 @@ class ExtraTests(unittest.TestCase):
                             '  *" --menu "*|*" --inputbox "*|*" --yesno "*) printf "%s\\n" "$resp" >&2;;\n'
                             'esac\nexit 0\n')
             stub.chmod(0o755)
-            cola.write_text("1\n1\n")  # Grupo=ficheros → opción 1 → ruta: cancel
+            cola.write_text("n\nn\n1\n1\n")  # n/n secretos; Grupo=ficheros → 1 → ruta: cancel
             entorno = dict(os.environ, AUDITOR_UI="whiptail",
                            PATH=f"{td}:{os.environ['PATH']}",
                            STUB_Q=str(cola), XDG_STATE_HOME=td)
@@ -409,10 +409,31 @@ class ExtraTests(unittest.TestCase):
             self.assertFalse((d / ".sesion_condenada").exists(),
                              "el menú debió borrar el centinela huérfano al entrar")
 
+    def test_menu_pregunta_politica_de_secretos(self):
+        # el menú (GUI aquí; en consola vale el tty) pregunta SIEMPRE al
+        # entrar si mostrar y si guardar la contraseña hallada
+        with tempfile.TemporaryDirectory() as td:
+            self._stub_whiptail(td, "0\n")
+            entorno = dict(os.environ, AUDITOR_UI="whiptail",
+                           PATH=f"{td}:{os.environ['PATH']}",
+                           STUB_Q=f"{td}/cola", STUB_LOG=f"{td}/log",
+                           XDG_STATE_HOME=td, AUDITORIA_DIR=td)
+            proceso = subprocess.run(["bash", str(AUDITOR)],
+                                     stdin=subprocess.DEVNULL,
+                                     capture_output=True, text=True,
+                                     timeout=40, env=entorno)
+            self.assertEqual(proceso.returncode, 0, proceso.stdout[-400:])
+            registro = Path(td, "log").read_text()
+            self.assertIn("MOSTRAR la contraseña", registro)
+            self.assertIn("GUARDAR la contraseña", registro)
+
     def _stub_whiptail(self, td, cola_texto):
         # doble de whiptail: responde desde una cola; cancela (exit 1) cuando
-        # se agota (las cancelaciones producen los BSSID vacíos que activan
-        # el bloque de destino del diferido)
+        # la cola se agota (las cancelaciones producen los BSSID vacíos que
+        # activan el bloque de destino del diferido). El menú SIEMPRE pregunta
+        # primero mostrar/guardar secretos: se antepone «n\nn\n» para decir no
+        # a ambas; un test que quiera «s» debe incluirla y quitar el prefijo.
+        cola_texto = "n\nn\n" + cola_texto
         stub = Path(td) / "whiptail"
         cola = Path(td) / "cola"
         log = Path(td) / "log"
@@ -501,7 +522,7 @@ class ExtraTests(unittest.TestCase):
             stub.chmod(0o755)
             # 2=wifi 4=WPS 1=wash | interfaz:1 (usar defecto) canal:"" s:10 |
             # accion:1 (plan); luego cancelaciones hasta salir
-            cola.write_text("2\n4\n1\n1\n\n10\n1\n")
+            cola.write_text("n\nn\n2\n4\n1\n1\n\n10\n1\n")
             entorno = dict(os.environ, AUDITOR_UI="whiptail",
                            PATH=f"{td}:{os.environ['PATH']}",
                            STUB_Q=str(cola), STUB_LOG=str(log),

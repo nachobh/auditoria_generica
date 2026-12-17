@@ -3,6 +3,8 @@
 
 import argparse
 from pathlib import Path
+import os
+import re
 import resource
 import shutil
 import subprocess
@@ -47,7 +49,14 @@ def zip_conocido(archivo, entrada, plano, max_seg=120, seco=False):
         salida.seek(0)
         informe = salida.read(1024 * 1024).decode(errors="replace")
     if proceso.returncode == 0 and "Found a solution" in informe:
-        print("Estado interno ZipCrypto recuperado; claves y contenido ocultos")
+        if os.environ.get("AUDITOR_MOSTRAR_SECRETOS") == "1":
+            m = re.search(r"key:\s*(.+)", informe, re.IGNORECASE)
+            print("Estado interno ZipCrypto recuperado; "
+                  + (f"claves: {m.group(1).strip()}" if m
+                     else "claves no extraíbles del informe"))
+        else:
+            print("Estado interno ZipCrypto recuperado; claves y contenido "
+                  "ocultos (--mostrar-secretos para verlas)")
         return 0
     print("No se recuperó el estado interno; comprueba que el texto coincide con la entrada cifrada")
     return 1

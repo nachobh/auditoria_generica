@@ -74,7 +74,12 @@ def ssh_brute(host, usuario, lista, limite, seco=False):
         hechos += 1
         salida = proceso.stderr.decode(errors="replace").lower()
         if proceso.returncode == 0:
-            print(f"Acceso SSH confirmado tras {hechos} intentos; candidato oculto")
+            if os.environ.get("AUDITOR_MOSTRAR_SECRETOS") == "1":
+                print(f"Acceso SSH confirmado tras {hechos} intentos; "
+                      f"contraseña: {candidato}")
+            else:
+                print(f"Acceso SSH confirmado tras {hechos} intentos; "
+                      "candidato oculto (--mostrar-secretos para verla)")
             return 0
         if "too many authentication failures" in salida or "connection closed" in salida:
             print(f"El servidor limita intentos tras {hechos}; prueba detenida por cortesía")
