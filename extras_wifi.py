@@ -503,6 +503,22 @@ def activar_monitor(interfaz, forzar=False):
     return interfaz
 
 
+def _evento(texto):
+    """Diario de eventos del kit en disco (eventos.log, junto a los logs de
+    escaneo). Cada línea se hace fsync al instante: si la placa se cae duro
+    (Orange Pi Zero en monitor) o el SSH muere a mitad, el post-mortem sigue
+    legible tras el reinicio con --tipo eventos."""
+    try:
+        ruta = _dir_listas().parent / "eventos.log"
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        with ruta.open("a", encoding="utf-8") as fh:
+            fh.write(f"{time.strftime('%F %T')} pid={os.getpid()} {texto}\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+    except Exception:
+        pass  # el diario es diagnóstico: jamás rompe la operación real
+
+
 def _reconectar_wpa(base):
     """Reconexión en imágenes SIN NetworkManager (wpa_supplicant pelado o
     wpa-roam, como las Armbian legacy de la Orange Pi Zero): reasociar hace
@@ -511,11 +527,14 @@ def _reconectar_wpa(base):
     hace solo. Devuelve True si wpa_cli aceptó la orden."""
     wpa_cli = shutil.which("wpa_cli")
     if not wpa_cli:
+        _evento(f"reconectar {base}: sin wpa_cli, no se puede reasociar")
         return False
     for accion in ("reassociate", "reauthenticate"):
         r = subprocess.run([wpa_cli, "-i", base, accion],
                            capture_output=True, text=True, timeout=15,
                            check=False)
+        _evento(f"reconectar {base}: wpa_cli {accion} rc={r.returncode} "
+                f"salida={(r.stdout or '').strip()[:60]!r}")
         if r.returncode == 0 and "FAIL" not in (r.stdout or "").upper():
             break
     else:
@@ -523,14 +542,19 @@ def _reconectar_wpa(base):
     for cliente, args in (("dhcpcd", ("-n",)), ("dhclient", ("-1",))):
         exe = shutil.which(cliente)
         if exe:
-            subprocess.run([exe, *args, base], capture_output=True,
-                           timeout=30, check=False)
+            r = subprocess.run([exe, *args, base], capture_output=True,
+                               timeout=30, check=False)
+            _evento(f"reconectar {base}: DHCP {cliente} rc={r.returncode}")
             break
+    else:
+        _evento(f"reconectar {base}: sin cliente DHCP (dhcpcd/dhclient) a "
+                "quien empujar")
     return True
 
 
 def desactivar_monitor(interfaz):
     """Saca la interfaz de modo monitor y devuelve la base gestionada."""
+    _evento(f"monitor desactivar {interfaz}")
     airmon = shutil.which("airmon-ng")
     if airmon and _modo_interfaz(interfaz) == "monitor":
         subprocess.run([airmon, "stop", interfaz], capture_output=True,
@@ -600,6 +624,7 @@ def wifi_monitor(interfaz, accion, forzar=False, seco=False):
         raise ValueError("requiere sudo")
     if accion == "activar":
         monitor = activar_monitor(interfaz, forzar)
+        _evento(f"monitor ACTIVADO: {interfaz} → {monitor}")
         # línea máquina-legible (estilo ARTEFACTO=): el ciclo diferido del
         # bash necesita el nombre REAL de la monitora, que decide airmon-ng
         print(f"MONITOR={monitor}")
@@ -718,6 +743,7 @@ def wifi_connect(ssid, clave, interfaz=None, script=None, espera=25,
               "conectar a la red nueva SSH caerá si cambia la IP; "
               "reconéctate al volver — el guion ya está grabado en "
               f"{destino}")
+    _evento(f"wifi-conectar ssid={ssid!r} por {interfaz} (guion {destino})")
     try:
         proceso = subprocess.run(
             [nmcli, "device", "wifi", "connect", ssid, "password", clave,
@@ -725,11 +751,15 @@ def wifi_connect(ssid, clave, interfaz=None, script=None, espera=25,
             capture_output=True, text=True, timeout=int(espera) + 20,
             check=False)
     except subprocess.TimeoutExpired:
+        _evento(f"wifi-conectar {ssid!r}: nmcli sin respuesta "
+                f"({int(espera) + 20} s)")
         print(f"nmcli no respondió en {int(espera) + 20} s; prueba el guion "
               f"{destino} o wifi-reset")
         return 3
     if proceso.returncode != 0:
         detalle = (proceso.stderr or proceso.stdout).strip().splitlines()
+        _evento(f"wifi-conectar {ssid!r}: nmcli rc={proceso.returncode} "
+                f"{(detalle[0] if detalle else 'sin detalle')[:80]}")
         print("nmcli rechazó la conexión: "
               + (detalle[0] if detalle else "sin detalle"))
         print(f"el guion queda igualmente en {destino}")
@@ -746,9 +776,12 @@ def wifi_connect(ssid, clave, interfaz=None, script=None, espera=25,
         pass
     if perfil and perfil != "--" and (perfil.startswith(ssid)
                                       or ssid in perfil):
+        _evento(f"wifi-conectar {ssid!r}: OK (perfil {perfil!r} por {interfaz})")
         print(f"conectado a «{ssid}» por {interfaz}; "
               f"guion de reconexión: {destino}")
         return 0
+    _evento(f"wifi-conectar {ssid!r}: nmcli aceptó pero perfil activo "
+            f"{perfil!r} != {ssid!r}")
     print(f"nmcli aceptó pero el perfil activo de {interfaz} es "
           f"«{perfil or 'ninguno'}», no «{ssid}»; revisa la señal o ejecuta "
           f"{destino}")
@@ -909,6 +942,7 @@ def wifi_mac(interfaz=None, mac=None, restaurar=False, seco=False):
     ip = shutil.which("ip")
     nmcli = shutil.which("nmcli")
     actual = Path(f"/sys/class/net/{interfaz}/address").read_text().strip()
+    _evento(f"wifi-mac {interfaz}: {actual} → {objetivo}")
     with open(os.devnull, "wb") as nada:
         if nmcli:
             subprocess.run([nmcli, "device", "set", interfaz, "managed",
@@ -1032,6 +1066,7 @@ def wifi_escanear(interfaz, banda="abg", segundos=20, forzar=False, seco=False,
     if os.geteuid() != 0:
         raise ValueError("requiere sudo")
     limitar_captura()
+    _evento(f"wifi-escanear inicio: monitor={monitor} banda={banda} {segundos}s")
     if guardar_en:
         parcial = Path(guardar_en)
     else:
@@ -1101,15 +1136,19 @@ def wifi_escanear(interfaz, banda="abg", segundos=20, forzar=False, seco=False,
         if estado["parar"]:
             print(f"[i] escaneo interrumpido a los {estado['transcurrido']} s; "
                   f"lista parcial en {parcial}")
+            _evento(f"wifi-escanear INTERRUMPIDO a los {estado['transcurrido']} s; "
+                    f"parcial en {parcial}")
         csvs = sorted(Path(tmp).glob("scan-*.csv"))
         if not csvs:
             if estado["parar"]:
                 print("el escaneo se interrumpió antes de ver ninguna red; "
                       f"nada que guardar en {parcial}")
                 return 1
+            _evento("wifi-escanear no creó CSV (¿interfaz monitor?)")
             raise ValueError("el escaneo no creó CSV; comprueba la interfaz monitor")
         aps = _ap_del_csv(csvs[-1])
     print(f"MONITOR {monitor}")
+    _evento(f"wifi-escanear fin: {len(aps)} APs en {parcial}")
     if not aps:
         print("No se vio ninguna red; prueba otra banda o más segundos")
         return 1

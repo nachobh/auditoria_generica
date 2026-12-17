@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.39.2"
+VERSION="1.40.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -157,6 +157,7 @@ alias_modo(){
     vivo|escaneo-vivo) printf 'live-scan';;
     reset) printf 'wifi-reset';;
     conectar) printf 'wifi-conectar';;
+    eventos|bitacora) printf 'eventos';;
     pmkid) printf 'wifi-pmkid';;
     deauth) printf 'wifi-deauth';;
     mitm) printf 'mitm-arp';;
@@ -193,7 +194,7 @@ alias_modo(){
 
 es_modo_extra(){
   case "$(alias_modo "$1")" in
-    web-login|web-sqli|web-basic|zip-conocido|pdf-permisos|wifi-wps-pin|wifi-pmkid|wifi-deauth|wifi-wps-scan|wifi-monitor|wifi-reset|wifi-conectar|wifi-mac|live-scan|wifi-escanear|wifi-wpsplinter|wpsplinter-probar|firmware-yara|wifi-wep|wifi-wpa3|wifi-evil-twin|wifi-evil-capture|wifi-enterprise|wifi-krack|wps-pins|ble-recon|sdr-check|php-audit|php-checklist|php-cve|php-static|web-owasp|node2shell|litellm-check|java-audit|sshole|mitm-arp|ssh-brute|ftp-brute|cred-scan|wasm) return 0;;
+    web-login|web-sqli|web-basic|zip-conocido|pdf-permisos|wifi-wps-pin|wifi-pmkid|wifi-deauth|wifi-wps-scan|wifi-monitor|wifi-reset|wifi-conectar|wifi-mac|live-scan|wifi-escanear|wifi-wpsplinter|wpsplinter-probar|firmware-yara|wifi-wep|wifi-wpa3|wifi-evil-twin|wifi-evil-capture|wifi-enterprise|wifi-krack|wps-pins|ble-recon|sdr-check|php-audit|php-checklist|php-cve|php-static|web-owasp|node2shell|litellm-check|java-audit|sshole|mitm-arp|ssh-brute|ftp-brute|cred-scan|wasm|eventos) return 0;;
     captura-wifi|captura-wps|reaver-largo|mascara-larga|variantes|demo|test|cert-crack|dni-utils|osint) return 0;;
     *) return 1;;
   esac
@@ -265,6 +266,9 @@ Tipos (--tipo):
                 reconectar a mano; si tu sesión va por esa interfaz, avisa
                 de que SSH caerá y hay que reconectar (el guion ya está en
                 disco antes de intentar la conexión)
+  eventos       imprime el diario de eventos del kit (--lineas N, por defecto
+                40): qué se lanzó, cuándo y qué pasó al reconectar, en disco
+                con fsync — se lee tras un reinicio para el post-mortem
                 (equivalente a airmon-ng start/stop; --listar para ver
                 interfaces, --accion activar|desactivar, --forzar para
                 tocar la interfaz de tu ruta por defecto)
@@ -1832,6 +1836,18 @@ mon_diferido_dir(){
   printf '%s/monitor_diferido' "$base_dir"
 }
 
+eventos_log(){ printf '%s/eventos.log' "$(dirname -- "$(mon_diferido_dir)")"; }
+
+evento(){
+  # diario de eventos en disco (fsync lo hace python; aquí basta append):
+  # tras una caída dura o un SSH perdido, el post-mortem se lee con
+  # --tipo eventos incluso después de reiniciar la máquina
+  local f
+  f=$(eventos_log)
+  mkdir -p -- "$(dirname -- "$f")" 2>/dev/null
+  printf '%s pid=%s %s\n' "$(date '+%F %T')" "$$" "$*" >> "$f" 2>/dev/null || true
+}
+
 diferido_faltan_destino(){
   # ¿el tipo diferido exige destino y los argumentos no traen ni --bssid ni
   # --canal con valor? (wifi-escanear y el escaneo WPS pasivo no lo exigen)
@@ -1969,6 +1985,7 @@ exit $rc'
     if [ "$lanzado" -eq 0 ]; then
       setsid nohup bash "$runner" >> "$log" 2>&1 < /dev/null &
     fi
+    evento "ciclo diferido LANZADO tipo=$tipo base=$base systemd=$lanzado log=$log"
     aviso "monitor diferido: $base pasará a modo monitor SOLO durante la prueba y volverá a gestionada + reconexión al terminar"
     aviso "si tu SSH o tu internet van por $base, esta sesión caerá al activar: reconéctate cuando el log diga «restaurado»"
     if [ "$lanzado" -eq 1 ]; then
@@ -2043,7 +2060,7 @@ menu_tarjeta_wifi(){
   local opcion
   while true; do
     printf '\n=== WiFi · Tarjeta de red ===\n'
-    printf '  1) Listar interfaces WiFi y su modo\n  2) Activar modo monitor\n  3) Desactivar modo monitor\n  4) Reiniciar/resetear interfaz (down/up + NM; opcional rebind de driver)\n  5) Cambiar/randomizar/restaurar la MAC\n  6) Conectar a una red WiFi (manual; deja guion .sh de reconexión)\n  0) Volver\n'
+    printf '  1) Listar interfaces WiFi y su modo\n  2) Activar modo monitor\n  3) Desactivar modo monitor\n  4) Reiniciar/resetear interfaz (down/up + NM; opcional rebind de driver)\n  5) Cambiar/randomizar/restaurar la MAC\n  6) Conectar a una red WiFi (manual; deja guion .sh de reconexión)\n  7) Ver diario de eventos del kit (post-mortem tras caídas)\n  0) Volver\n'
     opcion=$(preguntar 'Opción' 0)
     case "$opcion" in
       0) return 0;;
@@ -2053,6 +2070,7 @@ menu_tarjeta_wifi(){
       4) ejecutar_ronda 42;;
       5) ejecutar_ronda 44;;
       6) ejecutar_ronda 52;;
+      7) local f_ev; f_ev=$(eventos_log); [ -s "$f_ev" ] && tail -n 40 -- "$f_ev" || info "sin eventos registrados todavía ($f_ev)";;
       *) err "opción desconocida: $opcion";;
     esac
   done
@@ -4017,6 +4035,21 @@ despachar_extra(){
     esac
   fi
   case "$tipo" in
+    eventos)
+      # post-mortem: las últimas líneas del diario de eventos del kit
+      local lineas=40 i
+      for ((i=0; i<${#restantes[@]}-1; i++)); do
+        [ "${restantes[i]}" = "--lineas" ] && lineas="${restantes[i+1]}"
+      done
+      [[ "$lineas" =~ ^[0-9]+$ ]] || lineas=40
+      local f; f=$(eventos_log)
+      if [ -s "$f" ]; then
+        printf 'Diario de eventos (%s, últimas %s líneas):\n' "$f" "$lineas"
+        tail -n "$lineas" -- "$f"
+      else
+        info "sin eventos registrados todavía ($f)"
+      fi
+      return 0;;
     web-login|web-sqli|web-basic) modulo=extras_web.py;;
     zip-conocido|pdf-permisos) modulo=extras_archivos.py;;
     wifi-wps-pin|wifi-pmkid|wifi-deauth|wifi-wps-scan|wifi-monitor|wifi-reset|wifi-conectar|wifi-mac|wifi-escanear|wifi-wpsplinter|wifi-wep|wifi-wpa3|wifi-evil-twin|wifi-evil-capture|wifi-enterprise|wifi-krack|wps-pins) modulo=extras_wifi.py;;

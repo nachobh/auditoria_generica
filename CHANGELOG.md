@@ -3,6 +3,24 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.40.0] - 2026-12-17
+### Añadido
+- **Diario de eventos del kit** (`eventos.log`, junto a los logs de escaneo,
+  p. ej. `~/auditoria_logs/eventos.log`): cada operación WiFi relevante se
+  registra en disco con `fsync` inmediato — cambio de MAC (MAC vieja →
+  nueva), monitor activado/desactivado, cada intento de reconexión
+  (`wpa_cli reassociate/reauthenticate` con rc y salida, cliente DHCP
+  empujado con su rc), escaneos (inicio, interrupción con segundos
+  transcurridos, nº de APs final) y conexiones (nmcli rc, perfil activo).
+  Sobrevive a caídas duras y reinicios: es el post-mortem para saber qué
+  pasó cuando la placa no volvió por SSH.
+- Se lee con `--tipo eventos [--lineas N]` (alias `bitacora`; por defecto
+  40 líneas) o desde WiFi → Tarjeta de red → 7. El ciclo diferido anota
+  además el lanzamiento (tipo, interfaz, si fue por systemd y ruta del log).
+### Cambiado
+- `_evento` atrapa cualquier excepción: el diario es diagnóstico y jamás
+  debe romper la operación real.
+
 ## [1.39.2] - 2026-12-17
 ### Añadido
 - **Reconexión sin NetworkManager** (imágenes Armbian legacy como la de la

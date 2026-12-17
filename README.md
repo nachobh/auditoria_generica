@@ -1358,6 +1358,27 @@ En **WiFi · Tarjeta de red → 6) Conectar a una red WiFi**
 - Verificación honesta: si `nmcli` acepta pero el perfil activo no
   corresponde al SSID, devuelve 1 y lo dice.
 
+### Diario de eventos: post-mortem tras caídas (v1.40.0)
+
+Las placas pequeñas (Orange Pi Zero) se reinician duramente al pasar a modo
+monitor o al cambiar la MAC: pierdes el SSH y a veces la placa no vuelve
+hasta que la reinicias a mano. El kit deja un **diario de eventos** en disco
+para que puedas saber qué pasó después:
+
+- Cada operación WiFi relevante se anota con `fsync` inmediato en
+  `eventos.log` (junto a los logs de escaneo, p. ej.
+  `~/auditoria_logs/eventos.log`): cambio de MAC (vieja → nueva), monitor
+  activado/desactivado, cada intento de reconexión (`wpa_cli
+  reassociate/reauthenticate` con su salida, cliente DHCP empujado con su
+  rc), escaneos (inicio, interrupción con los segundos transcurridos, nº de
+  APs final) y conexiones (`nmcli` rc, perfil activo). El ciclo diferido
+  anota además el lanzamiento (tipo, interfaz, si fue por systemd, ruta del
+  log).
+- Se lee **tras un reinicio** con `--tipo eventos` (alias `bitacora`;
+  `--lineas N` para más o menos, por defecto 40) o desde el menú: WiFi →
+  Tarjeta de red → 7. Como va a disco con `fsync`, sobrevive al apagón: es
+  la única evidencia que queda cuando la placa no volvió por SSH.
+
 ### Navegador de capturas y apartado PHP (v1.6.0)
 
 - En cualquier prompt de ruta de las auditorías WiFi y de ficheros se
