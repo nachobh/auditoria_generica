@@ -3,6 +3,26 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.30.1] - 2026-12-17
+### Arreglado (revisión de 1.30.0)
+- **Bucle infinito al cancelar una caja de ruta** (guía de ficheros y
+  verificador externo): el rc 141 de cancelar se tragaba en la sustitución
+  anidada y el bucle de validación reabría el diálogo para siempre — sin
+  escapatoria en una R36S sin teclado. Ahora cancelar sale del bucle con
+  «sin fichero que auditar / sin verificador».
+- Cancelar (o EOF) en el prompt «Escaneo: 1/2/0» ya no lanza el escaneo
+  clásico que tumba el SSH: sale del menú de escaneo.
+- El trap HUP limita su desactivación a `timeout 20` (un `iw` colgado no
+  puede retrasar la restauración de la red).
+- `monitor_activo` se consulta una sola vez al restaurar tras un escaneo
+  fallido (evita llamar a la desactivación con interfaz vacía).
+- La lista diferida guardada solo se ofrece si el runner terminó (marca
+  `restaurado` en el log) y el reloj no está torcido; el búfer de la UI se
+  poda al superar 256 KB y se borra al salir (antes crecía sin límite y se
+  fugaba en /tmp).
+- El escaneo diferido avisa y no lanza si la interfaz ya estaba en modo
+  monitor a propósito (el resalvado del runner la habría desactivado).
+
 ## [1.30.0] - 2026-12-17
 ### Añadido
 - **UI con diálogos (`--ui` / clones)**: `--ui whiptail|dialog|zenity|kdialog`

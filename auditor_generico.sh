@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.30.0"
+VERSION="1.30.1"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -112,7 +112,7 @@ restaurar_por_hup(){
   mon=$(monitor_activo)
   [ -n "$mon" ] || return
   [ "$(id -u)" = 0 ] || return
-  python3 "$SCRIPT_DIR/extras_wifi.py" wifi-monitor --interfaz "$mon" \
+  timeout 20 python3 "$SCRIPT_DIR/extras_wifi.py" wifi-monitor --interfaz "$mon" \
     --accion desactivar >/dev/null 2>&1
 }
 trap 'restaurar_por_hup; exit 129' HUP
@@ -376,6 +376,11 @@ EOF
 UI="${AUDITOR_UI:-consola}"
 AUDITOR_UI_BUF=""
 
+ui_buf_cleanup(){
+  [ -n "${AUDITOR_UI_BUF:-}" ] || return
+  rm -f -- "$AUDITOR_UI_BUF" "${AUDITOR_UI_BUF}.pos" 2>/dev/null
+}
+
 ui_init(){
   case "$UI" in
     consola) return;;
@@ -386,6 +391,7 @@ ui_init(){
     || { err "la UI «$UI» no está instalada (instálala o usa --ui consola)"; exit 2; }
   AUDITOR_UI_BUF=$(mktemp "${TMPDIR:-/tmp}/auditor-ui.XXXXXX") \
     || { err "no se puede crear el búfer de menús"; exit 2; }
+  trap ui_buf_cleanup EXIT
   exec > >(tee -a "$AUDITOR_UI_BUF")
 }
 
@@ -408,6 +414,13 @@ ui_preguntar(){
       tries=$((tries + 1)); sleep 0.05
     done
     stat -c %s -- "$AUDITOR_UI_BUF" > "$posf" 2>/dev/null
+    # el búfer no puede crecer sin límite (un reaver de horas volcando por
+    # aquí): al consumir, se poda lo anterior a la posición leída
+    if [ "$(stat -c %s -- "$AUDITOR_UI_BUF" 2>/dev/null || echo 0)" -gt 262144 ]; then
+      tail -c +$((pos + 1)) -- "$AUDITOR_UI_BUF" > "${AUDITOR_UI_BUF}.poda" 2>/dev/null \
+        && mv -f -- "${AUDITOR_UI_BUF}.poda" "$AUDITOR_UI_BUF" \
+        && printf '0' > "$posf"
+    fi
   fi
   if [ -n "$items" ]; then
     # pregunta de menú: el bloque de opciones recién impreso como lista
@@ -1407,7 +1420,8 @@ escanear_diferido_reciente(){
   f=$(ls -t "$dir"/wifi-escanear_*.log 2>/dev/null | head -1)
   [ -n "$f" ] || return 1
   m=$(( ( $(date +%s) - $(stat -c %Y -- "$f" 2>/dev/null || echo 0) ) / 60 ))
-  [ "$m" -lt 10 ] || return 1
+  { [ "$m" -ge 0 ] && [ "$m" -lt 10 ]; } || return 1
+  grep -q 'restaurado' "$f" || return 1
   grep -q '^AP ' "$f" || return 1
   printf '%s|%s' "$m" "$f"
 }
@@ -1436,7 +1450,7 @@ escanear_elegir(){
 }
 
 escanear_objetivo(){
-  local interfaz por_defecto salida rc r guardado
+  local interfaz por_defecto salida rc r guardado mon_fallido
   cargar_objetivo
   refrescar_monitor
   por_defecto=${OBJ_MON:-$(iw dev 2>/dev/null | awk '$1=="Interface"{print $2; exit}')}
@@ -1451,9 +1465,13 @@ escanear_objetivo(){
     fi
   fi
   interfaz=$(preguntar_interfaz_wifi 'Interfaz WiFi para escanear (entrará en modo monitor y se quedará en él)' "$por_defecto")
-  r=$(preguntar 'Escaneo: 1=ahora (el monitor queda ACTIVO al terminar; si es tu interfaz de internet tu SSH caerá y no volverá hasta desactivarlo), 2=diferido (monitor solo durante el escaneo; la red vuelve sola: reconecta y vuelve aquí a usar la lista), 0=cancelar' 1)
+  r=$(preguntar 'Escaneo: 1=ahora (el monitor queda ACTIVO al terminar; si es tu interfaz de internet tu SSH caerá y no volverá hasta desactivarlo), 2=diferido (monitor solo durante el escaneo; la red vuelve sola: reconecta y vuelve aquí a usar la lista), 0=cancelar' 1) || return 1
   case "$r" in
-    2) lanzar_monitor_diferido wifi-escanear "$interfaz" \
+    2) if [ -n "$(monitor_activo)" ]; then
+         err "la interfaz ya está en modo monitor: el diferido no puede armar el suyo; usa 1=ahora o desactiva el monitor antes"
+         return 1
+       fi
+       lanzar_monitor_diferido wifi-escanear "$interfaz" \
          --interfaz "@retrasar@$interfaz" --forzar
        return 1;;
     1) ;;
@@ -1468,10 +1486,10 @@ escanear_objetivo(){
     err "escaneo sin resultados"
     # no dejar tirado al que audita por SSH: si el escaneo falló, el monitor
     # no sirve para nada y la red no va a volver sola
-    if [ "$(id -u)" = 0 ] && [ -n "$(monitor_activo)" ]; then
+    if [ "$(id -u)" = 0 ] && mon_fallido=$(monitor_activo) && [ -n "$mon_fallido" ]; then
       aviso "desactivando el monitor para que la red vuelva (el escaneo falló)"
       python3 "$SCRIPT_DIR/extras_wifi.py" wifi-monitor \
-        --interfaz "$(monitor_activo)" --accion desactivar >/dev/null 2>&1
+        --interfaz "$mon_fallido" --accion desactivar >/dev/null 2>&1
       refrescar_monitor
     fi
     return 1
@@ -3006,19 +3024,21 @@ guia(){
     5) TIPO_ARG=externo;;
     *) err "opción de menú desconocida: $op"; exit 2;;
   esac
-  RUTA=$(ruta_guiada "$(preguntar_ruta 'Ruta del fichero' '')")
-  while [ -z "$RUTA" ] || [ ! -f "$RUTA" ]; do
+  RUTA=$(ruta_guiada "$(preguntar_ruta 'Ruta del fichero' '')") || RUTA=
+  while [ -n "$RUTA" ] && { [ -z "$RUTA" ] || [ ! -f "$RUTA" ]; }; do
     err "el fichero no existe"
-    RUTA=$(ruta_guiada "$(preguntar_ruta 'Ruta del fichero' '')")
+    RUTA=$(ruta_guiada "$(preguntar_ruta 'Ruta del fichero' '')") || RUTA=
   done
+  [ -n "$RUTA" ] && [ -f "$RUTA" ] || { err "sin fichero que auditar"; exit 1; }
   NIVEL=$(preguntar "Niveles (1, 1-3, 1-5)" "1-3")
   MOTOR_ARG=$(preguntar "Motor (auto/hashcat/john)" "auto")
   if [ "$TIPO_ARG" = externo ]; then
-    EXT_CMD=$(preguntar "Verificador (CMD con %P para la contraseña)" "")
+    EXT_CMD=$(preguntar "Verificador (CMD con %P para la contraseña)" "") || EXT_CMD=
     while [ -z "$EXT_CMD" ]; do
       err "hace falta un verificador"
-      EXT_CMD=$(preguntar "Verificador (CMD con %P)" "")
+      EXT_CMD=$(preguntar "Verificador (CMD con %P)" "") || { EXT_CMD=; break; }
     done
+    [ -n "$EXT_CMD" ] || { err "sin verificador"; exit 1; }
   fi
 }
 
@@ -3813,7 +3833,7 @@ ejecutar_archivo(){
   umask 077
   mkdir -p "$DIR_BASE"
   DIR=$(mktemp -d "$DIR_BASE/$(date +%Y%m%d_%H%M%S)_objetivo_${OBJ_ID}.XXXXXX") || exit 2
-  trap limpiar_sensibles EXIT
+  trap 'limpiar_sensibles; ui_buf_cleanup' EXIT
   POT="$DIR/hashcat.pot"
   JPOT="$DIR/john.pot"
   PASSFILE="$DIR/password.txt"

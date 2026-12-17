@@ -256,6 +256,44 @@ class ExtraTests(unittest.TestCase):
         self.assertIn("Objetivos vistos", proceso.stdout)
         self.assertIn("RedPrueba", proceso.stdout)
 
+    def test_escanear_cancelado_no_lanza_escaneo(self):
+        # cancelar (EOF → rc 141) el prompt 1/2/0 NO debe lanzar el escaneo
+        # clasico: es justo el que tumba el SSH del que audita
+        with tempfile.TemporaryDirectory() as estado:
+            entorno = dict(os.environ, AUDITORIA_DIR=estado, XDG_STATE_HOME=estado)
+            proceso = subprocess.run(
+                ["bash", str(AUDITOR)], input="2\n2\n1\n",
+                capture_output=True, text=True, timeout=30, env=entorno)
+        self.assertEqual(proceso.returncode, 0, proceso.stderr)
+        self.assertNotIn("escaneando el entorno", proceso.stdout)
+
+    def test_ui_cancelar_ruta_no_buclea(self):
+        # regresión (revisión 1.30): cancelar la caja de ruta devolvía el
+        # defecto "" con rc 141 que la sustitución anidada tragaba → bucle
+        # infinito de diálogos en la R36S (sin teclado para salir). El doble
+        # de whiptail cancela (exit 1) cuando la cola se agota.
+        with tempfile.TemporaryDirectory() as td:
+            stub = Path(td) / "whiptail"
+            cola = Path(td) / "cola"
+            stub.write_text('#!/usr/bin/env bash\n'
+                            'if [ ! -s "$STUB_Q" ]; then exit 1; fi\n'
+                            'resp=$(head -1 "$STUB_Q")\n'
+                            'sed -i "1d" "$STUB_Q"\n'
+                            'case " $* " in\n'
+                            '  *" --menu "*|*" --inputbox "*|*" --yesno "*) printf "%s\\n" "$resp" >&2;;\n'
+                            'esac\nexit 0\n')
+            stub.chmod(0o755)
+            cola.write_text("1\n1\n")  # Grupo=ficheros → opción 1 → ruta: cancel
+            entorno = dict(os.environ, AUDITOR_UI="whiptail",
+                           PATH=f"{td}:{os.environ['PATH']}",
+                           STUB_Q=str(cola), XDG_STATE_HOME=td)
+            proceso = subprocess.run(["bash", str(AUDITOR)], stdin=subprocess.DEVNULL,
+                                     capture_output=True, text=True, timeout=25,
+                                     env=entorno)
+        self.assertEqual(proceso.returncode, 0, proceso.stderr[-800:])
+        self.assertEqual(proceso.stdout.count("el fichero no existe"), 0)
+        self.assertIn("sin fichero que auditar", proceso.stderr)
+
     def test_lista_wps_extrae_todos_los_aps(self):
         from wps_capture_utils import lista_wps
         muestra = [
