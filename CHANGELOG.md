@@ -3,6 +3,15 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.40.7] - 2026-12-17
+### Arreglado
+- Reconexión wpa tras cambio de MAC: el diario del banco de pruebas mostró
+  la causa real del aislamiento — `wpa_state=INTERFACE_DISABLED` (el
+  supplicant deshabilita la interfaz al desconectarse él solo cuando cambia
+  la MAC, y con ella deshabilitada `reconnect` responde FAIL). Ahora la
+  cadena empieza con `wpa_cli -i <iface> enable` antes de las órdenes de
+  reconexión.
+
 ## [1.40.6] - 2026-12-17
 ### Arreglado
 - Lista parcial tras interrupción (Ctrl+C/SIGTERM): el vuelco del handler de
