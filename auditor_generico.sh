@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.44.4"
+VERSION="1.44.5"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -339,6 +339,8 @@ local _i18n_help_0= _i18n_help_1= _i18n_help_2= _i18n_help_3= _i18n_help_4= _i18
   t _i18n_help_42 cli.help.detached_deactivates_reconnects 'desasado que lo desactiva y reconecta WiFi al terminar,'
   t _i18n_help_43 cli.help.although_test_knocks 'aunque la prueba tumbe el propio SSH; tope'
   t _i18n_help_44 cli.help.auditor_mon_diferido 'AUDITOR_MON_DIFERIDO_MAXS s, logs en monitor_diferido/)'
+  t _i18n_help_190 cli.help.auditor_mon_forzar_fragil 'AUDITOR_MON_FORZAR_FRAGIL=1 fuerza el diferido sobre controladores'
+  t _i18n_help_191 cli.help.fragiles_sin_forzar_no_tocan 'frágiles (xr819, 8188eu, ...); sin forzar, no tocan el hardware'
   t _i18n_help_45 cli.help.consola_whiptail_dialog '--ui <consola|whiptail|dialog|zenity|kdialog> (o AUDITOR_UI=<ui>): menú'
   t _i18n_help_46 cli.help.guided_native_dialogs 'guiado con diálogos nativos además de la terminal; los'
   t _i18n_help_47 cli.help.clones_auditor_whiptail 'clones auditor_whiptail.sh / auditor_dialog.sh /'
@@ -1992,6 +1994,23 @@ lanzar_monitor_diferido(){
     { local _i18n_text=; t _i18n_text bash.lanzar_monitor_diferido.delayed_launch_canceled 'lanzamiento diferido cancelado: «{tipo}» necesita --bssid o --canal (usa Escanear → elegir objetivo); no se ha tocado el monitor' tipo "$tipo"; err "$_i18n_text"; }
     return 2
   fi
+  # controladores notoriamente inestables al pasar a monitor (pánicos de
+  # firmware que tumban la máquina entera: el trap EXIT del runner no puede
+  # salvar un kernel muerto). En ellos el diferido es OPT-IN: sin forzar,
+  # no se toca el hardware y el equipo sigue accesible. AUDITOR_MON_DRIVER
+  # permite inyectar el nombre en tests.
+  local driver="${AUDITOR_MON_DRIVER:-}"
+  if [ -z "$driver" ] && [ -e "/sys/class/net/${base}/device/driver" ]; then
+    driver=$(basename -- "$(readlink -f -- "/sys/class/net/${base}/device/driver")" 2>/dev/null)
+  fi
+  case " ${AUDITOR_MON_FRAGILES:-xradio_wlan xr819 8188eu 8188es 8192eu 8821cu 88x2bu bcmdhd} " in
+    *" $driver "*)
+      if [ "${AUDITOR_MON_FORZAR_FRAGIL:-}" != 1 ]; then
+        { local _i18n_text=; t _i18n_text bash.lanzar_monitor_diferido.fragil_refusa 'el controlador {driver} es notoriamente inestable al pasar a modo monitor (puede tumbar la máquina entera): el diferido no ha tocado el hardware; usa el modo «ahora» con consola local o repite con AUDITOR_MON_FORZAR_FRAGIL=1 si confías en él' driver "$driver"; err "$_i18n_text"; }
+        return 2
+      fi
+      { local _i18n_text=; t _i18n_text bash.lanzar_monitor_diferido.fragil_forzado 'aviso: diferido forzado sobre {driver}, un controlador conocido por tumbar equipos al pasar a monitor' driver "$driver"; err "$_i18n_text"; } ;;
+  esac
   dir=$(mon_diferido_dir)
   mkdir -p "$dir" 2>/dev/null || { { local _i18n_text=; t _i18n_text bash.lanzar_monitor_diferido.cannot_create_log 'no se puede crear el directorio de logs {dir}' dir "$dir"; err "$_i18n_text"; }; return 2; }
   # el runner lo ejecuta root: mktemp -d da directorio 0700 del ejecutor

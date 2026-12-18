@@ -169,6 +169,37 @@ class ExtraTests(unittest.TestCase):
         self.assertIn("no se pudo activar el modo monitor", proceso.stdout)
         self.assertNotIn("aireplay", proceso.stdout)
 
+    def test_diferido_refusa_controlador_fragil_sin_forzar(self):
+        # XR819 y familia: pasar a monitor puede tumbar la máquina entera;
+        # el diferido no toca el hardware salvo opt-in explícito.
+        with tempfile.TemporaryDirectory() as estado:
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", XDG_STATE_HOME=estado,
+                           AUDITORIA_DIR=estado, AUDITOR_MON_BASE="w",
+                           AUDITOR_MON_DRIVER="xradio_wlan", AUDITOR_MON_DIFERIDO="sync")
+            proceso = subprocess.run(
+                ["bash", str(AUDITOR), "--tipo", "wifi-deauth", "--interfaz", "retrasar",
+                 "--bssid", "02:11:22:33:44:55", "--golpes", "10"],
+                capture_output=True, text=True, timeout=30, env=entorno)
+        self.assertEqual(proceso.returncode, 2)
+        self.assertIn("notoriamente inestable", proceso.stderr)
+        self.assertNotIn("activando modo monitor", proceso.stdout)
+
+    def test_diferido_fragil_forzado_intenta_activar(self):
+        # con AUDITOR_MON_FORZAR_FRAGIL=1 el usuario asume el riesgo: avisa
+        # y deja que el ciclo intente activar (aquí falla por radio inexistente)
+        with tempfile.TemporaryDirectory() as estado:
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", XDG_STATE_HOME=estado,
+                           AUDITORIA_DIR=estado, AUDITOR_MON_BASE="w",
+                           AUDITOR_MON_DRIVER="xradio_wlan", AUDITOR_MON_DIFERIDO="sync",
+                           AUDITOR_MON_FORZAR_FRAGIL="1")
+            proceso = subprocess.run(
+                ["bash", str(AUDITOR), "--tipo", "wifi-deauth", "--interfaz", "retrasar",
+                 "--bssid", "02:11:22:33:44:55", "--golpes", "10"],
+                capture_output=True, text=True, timeout=30, env=entorno)
+        self.assertIn("forzado", proceso.stderr)
+        self.assertIn("activando modo monitor en w", proceso.stdout)
+        self.assertNotIn("aireplay", proceso.stdout)
+
     def test_ui_desconocida_sale_2(self):
         proceso = subprocess.run(
             ["bash", str(AUDITOR), "--ui", "freir-huevos", "--tipo", "archivo",

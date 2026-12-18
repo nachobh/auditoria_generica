@@ -3,6 +3,16 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.44.5] - 2026-12-18
+### Añadido (deferred mode hardened against fragile drivers)
+- `lanzar_monitor_diferido` now refuses (rc 2, hardware untouched) when the
+  base interface runs a driver notorious for firmware panics on monitor
+  switches (`xradio_wlan`/XR819, Realtek out-of-tree, `bcmdhd`): a kernel
+  death leaves the runner's EXIT trap no chance to restore the network.
+  Opt-in with `AUDITOR_MON_FORZAR_FRAGIL=1` (warns, then proceeds); the
+  list is tunable via `AUDITOR_MON_FRAGILES`. Machines whose sysfs exposes
+  no driver keep the previous behavior.
+
 ## [1.44.4] - 2026-12-18
 ### Cambiado (revisión Codex de wifi-multi)
 - La guía ya no exporta `SSHPASS` al shell: la contraseña pedida para el plano
