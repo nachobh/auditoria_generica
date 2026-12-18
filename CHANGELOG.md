@@ -4,6 +4,19 @@ Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
 ## [1.43.0] - 2026-12-18
+### Arreglado (revisión final)
+- Completadas etiquetas OSINT, servidor HTTP oculto y severidades PHP en inglés;
+  el nombre de un parámetro OWASP se conserva como dato, sin traducirlo.
+- Contraseñas de certificados CPU/GPU y fragmentos fuente PHP/Java sólo se
+  muestran con consentimiento; stdout de los motores sigue siendo protocolo
+  interno y los lanzadores no lo vuelcan sin permiso. Los informes WPS usan
+  índices en vez del PIN y no muestran candidatos rechazados.
+- Los timeouts de configuración PSK no revelan argv; las URL de diagnósticos
+  web/LiteLLM/Node/firmware ocultan credenciales, query y fragmento antes de t().
+- Traducidos sólo los comentarios de código de README_en.md, sin cambiar comandos.
+- Regresiones añadidas a las puertas i18n/certificados, incluido EN desde otro
+  cwd sin PYTHONPATH. Catálogos ampliados conjuntamente a 1586 claves.
+
 ### Añadido
 - **Multi-idioma español/inglés** de todo el texto propio (menús, diálogos
   GUI, CLI, avisos, planes y resultados del auditor, los 15 `extras_*.py` y

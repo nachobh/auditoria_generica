@@ -762,8 +762,11 @@ static int run_wl(const char* wlpath, const uint32_t* cv0h,
                                   : j < 16 ? (d1 >> (8 * (j - 8)))
                                            : (d2 >> (8 * (j - 16))));
                 pw[len] = 0;
-                fprintf(stderr, "[+] Contraseña hallada al candidato %llu: %s\n",
-                        desde0 + h_idx[tt] + 1, pw);
+                const char* mostrar = getenv("AUDITOR_MOSTRAR_SECRETOS");
+                fprintf(stderr, "[+] Contraseña hallada al candidato %llu",
+                        desde0 + h_idx[tt] + 1);
+                if (mostrar && strcmp(mostrar, "1") == 0) fprintf(stderr, ": %s", pw);
+                fputc('\n', stderr);
                 printf("%s\n", pw);
                 return 0;
             }
@@ -1039,7 +1042,10 @@ espacio_listo:
             }
             char b1[64];
             u192_dec(u192_add_u64(idx, 1), b1);
-            fprintf(stderr, "[+] Contraseña hallada al candidato %s: %s\n", b1, pw);
+            const char* mostrar = getenv("AUDITOR_MOSTRAR_SECRETOS");
+            fprintf(stderr, "[+] Contraseña hallada al candidato %s", b1);
+            if (mostrar && strcmp(mostrar, "1") == 0) fprintf(stderr, ": %s", pw);
+            fputc('\n', stderr);
             printf("%s\n", pw);
             return 0;
         }

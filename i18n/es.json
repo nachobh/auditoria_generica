@@ -1574,5 +1574,15 @@
   "wps.probe.target": "Objetivo {value} canal {detail} ({extra} {context})",
   "wps.probe.verdict": "Veredicto: {value}",
   "wps.probe.wait_help": "segundos de espera antes de comprobar salud (5..120)",
+  "osint.ping.heading": "Ping a {ip}:",
+  "web.owasp.hidden_server": "oculto",
+  "php.severity.high": "ALTA",
+  "php.severity.medium": "MEDIA",
+  "php.severity.low": "BAJA",
+  "osint.ip.network": "red={value}",
+  "osint.ip.owner": "dueño={value}",
+  "osint.domain.missing": "sin dato",
+  "osint.domain.registration": "alta={value}",
+  "osint.domain.expiration": "caduca={value}",
   "wps.probe.wps_silent": "Balizas OK pero el AP dejó de anunciar WPS: el WPS Monitor cayó (DoS del parser). Suele volver al reiniciar el router o al recargar el firmware."
 }

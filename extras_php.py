@@ -23,6 +23,7 @@ Fuentes (oct-2026):
 """
 
 from i18n import t
+import os
 import argparse
 import re
 import secrets
@@ -441,8 +442,14 @@ def php_static(ruta, limite=400, seco=False):
                 if regex.search(linea):
                     hits += 1
                     por_sev[sev] += 1
-                    print(f"{sev} {f.relative_to(raiz)}:{num}: {_rule_title(titulo)}")
-                    print(f"      {linea.strip()[:120]}")
+                    severidad = {
+                        "ALTA": t('php.severity.high', 'ALTA'),
+                        "MEDIA": t('php.severity.medium', 'MEDIA'),
+                        "BAJA": t('php.severity.low', 'BAJA'),
+                    }[sev]
+                    print(f"{severidad} {f.relative_to(raiz)}:{num}: {_rule_title(titulo)}")
+                    if os.environ.get("AUDITOR_MOSTRAR_SECRETOS") == "1":
+                        print(f"      {linea.strip()[:120]}")
                     break
     print((t('php.php_static.summary', 'total: {value} avisos en {detail} ficheros (ALTA {extra}, MEDIA {context}, BAJA {item})', value=hits, detail=len(ficheros), extra=por_sev['ALTA'], context=por_sev['MEDIA'], item=por_sev['BAJA'])))
     return 0 if por_sev["ALTA"] else (1 if hits else 0)

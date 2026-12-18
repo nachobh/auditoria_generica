@@ -380,5 +380,9 @@ class Integracion(unittest.TestCase):
                 self.assertEqual(r.returncode, esperado, r.stderr)
 
 
+# Incluido en la puerta pública test_i18n, además de poder ejecutarse aislado.
+from test_revision_i18n import RevisionFinal
+
+
 if __name__ == "__main__":
     unittest.main()

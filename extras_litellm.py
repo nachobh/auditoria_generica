@@ -17,6 +17,7 @@ Dos caminos de comprobación, ambos SIN ejecutar el Python sospechoso
   --sistema  lo propio en esta máquina (site-packages conocidos + /tmp)
 """
 from i18n import t
+from ui_segura import url_publica
 import argparse
 import json
 import os
@@ -46,7 +47,7 @@ def _get(url, timeout=10):
     except urllib.error.HTTPError as e:
         return e.code, e.read(4096).decode("utf-8", "replace")
     except Exception as e:
-        return None, str(e)
+        return None, type(e).__name__
 
 
 def check_url(url, seco):
@@ -56,7 +57,7 @@ def check_url(url, seco):
     base = url.rstrip("/")
     estado, cuerpo = _get(base + "/health/liveliness")
     if estado is None:
-        print((t('litellm.check_url.unresponsive', 'INCONCLUYENTE: {value} no responde ({detail})', value=base, detail=cuerpo)))
+        print((t('litellm.check_url.unresponsive', 'INCONCLUYENTE: {value} no responde ({detail})', value=url_publica(base), detail=cuerpo)))
         return 3
     es_litellm = False
     if estado == 200 and "alive" in cuerpo.lower():
@@ -73,7 +74,7 @@ def check_url(url, seco):
     if not es_litellm:
         firma = ("Werkzeug/Flask" if "Not Found</title>" in cuerpo
                  else (t('litellm.check_url.non_litellm_response', 'respuesta no-LiteLLM')))
-        print((t('litellm.check_url.not_litellm', 'VEREDICTO: NO_ES_LITELLM — {value} no responde como proxy LiteLLM ({detail}, HTTP {extra})', value=base, detail=firma, extra=estado)))
+        print((t('litellm.check_url.not_litellm', 'VEREDICTO: NO_ES_LITELLM — {value} no responde como proxy LiteLLM ({detail}, HTTP {extra})', value=url_publica(base), detail=firma, extra=estado)))
         return 1
     if version == VERSION_COMPROMETIDA:
         print((t('litellm.check_url.compromised_release', 'VEREDICTO: RELEASE_COMPROMETIDA — proxy LiteLLM {value}: la release estuvo envenenada en PyPI e imágenes oficiales. Reconstruye el entorno desde artefacto verificado y ROTACIONA las credenciales al alcance del proceso (claves de proveedores, BD del proxy, variables de entorno). Borrar el paquete no basta: los arranques anteriores ya pudieron ejecutar la carga.', value=VERSION_COMPROMETIDA)))

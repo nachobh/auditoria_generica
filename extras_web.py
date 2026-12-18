@@ -2,6 +2,7 @@
 """Pruebas web acotadas para cuentas y formularios autorizados."""
 
 from i18n import t
+from ui_segura import url_publica
 import argparse
 import http.cookiejar
 import os
@@ -72,7 +73,7 @@ def login(url, usuario, lista, limite, seco=False, pausa=1):
     if not Path(lista).is_file():
         raise ValueError((t('web.login.missing_candidates', 'lista de candidatos no encontrada')))
     if seco:
-        print(('Plan: ' + t('web.login.plan', 'hasta {value} primeros candidatos válidos de la lista en {detail}; sin guardar candidatos', value=limite, detail=url)))
+        print(('Plan: ' + t('web.login.plan', 'hasta {value} primeros candidatos válidos de la lista en {detail}; sin guardar candidatos', value=limite, detail=url_publica(url))))
         return 0
     cookies = http.cookiejar.CookieJar()
     opener = build_opener(HTTPCookieProcessor(cookies), SinRedireccion())
@@ -125,7 +126,7 @@ def sqli(url, parametro, valor, indicador, seco=False):
     if not parametro or not indicador or len(parametro) > 64 or len(valor) > 128 or len(indicador) > 128:
         raise ValueError((t('web.sqli.missing_parameters', 'indica --param y --indicador')))
     if seco:
-        print(('Plan: ' + t('web.sqli.plan', 'tres consultas GET al formulario {value}; parámetro={detail}; sin extraer datos', value=url, detail=parametro)))
+        print(('Plan: ' + t('web.sqli.plan', 'tres consultas GET al formulario {value}; parámetro={detail}; sin extraer datos', value=url_publica(url), detail=parametro)))
         return 0
     opener = build_opener(SinRedireccion())
     pruebas = (valor, valor + "' AND '1'='1", valor + "' AND '1'='2")
@@ -158,7 +159,7 @@ def basic(url, usuario, lista, limite, seco=False, pausa=1):
     if not lista.is_file():
         raise ValueError((t('web.basic.missing_candidates', 'lista de candidatos no encontrada')))
     if seco:
-        print(('Plan: ' + t('web.basic.plan', 'hasta {value} candidatos contra HTTP Basic de {detail} como {extra}; sin guardar candidatos', value=limite, detail=url, extra=usuario)))
+        print(('Plan: ' + t('web.basic.plan', 'hasta {value} candidatos contra HTTP Basic de {detail} como {extra}; sin guardar candidatos', value=limite, detail=url_publica(url), extra=usuario)))
         return 0
     import base64
     opener = build_opener(SinRedireccion())
@@ -260,7 +261,7 @@ def owasp(url, parametro=None, xml_url=None, seco=False):
     if partes.scheme not in {"http", "https"} or not partes.hostname:
         raise ValueError((t('web.owasp.invalid_url', '--url debe ser http(s)://host[/ruta]')))
     if seco:
-        print(('Plan: ' + t('web.owasp.plan', 'barrido OWASP de ~20 GET/POST acotados contra {value}: cabeceras, cookies, .git/.env/robots, listado de directorios, XSS reflejado, SQLi por error, open redirect, CRLF, TRACE, datos sensibles', value=url)) + ((' ' + t('web.owasp.xxe_suffix', 'y XXE en --xml-url')) if xml_url else ""))
+        print(('Plan: ' + t('web.owasp.plan', 'barrido OWASP de ~20 GET/POST acotados contra {value}: cabeceras, cookies, .git/.env/robots, listado de directorios, XSS reflejado, SQLi por error, open redirect, CRLF, TRACE, datos sensibles', value=url_publica(url))) + ((' ' + t('web.owasp.xxe_suffix', 'y XXE en --xml-url')) if xml_url else ""))
         return 0
     opener = build_opener(SinRedireccion, HTTPCookieProcessor())
     hallazgos = 0
@@ -274,7 +275,7 @@ def owasp(url, parametro=None, xml_url=None, seco=False):
     estado, cab, cuerpo = consultar(opener, url)
     base = f"{partes.scheme}://{partes.netloc}"
     cuerpo_txt = cuerpo.decode("utf-8", "replace")
-    avisa("info", (t('web.owasp.fingerprint', 'GET {value} -> {detail} (server: {extra})', value=url, detail=estado, extra=cab.get('Server', 'oculto'))))
+    avisa("info", (t('web.owasp.fingerprint', 'GET {value} -> {detail} (server: {extra})', value=url_publica(url), detail=estado, extra=cab.get('Server') or t('web.owasp.hidden_server', 'oculto'))))
     if "Index of /" in cuerpo_txt[:400]:
         avisa("HALLAZGO", (t('web.owasp.directory_listing', 'listado de directorios activo en la portada')))
     cab_low = {k.lower(): v for k, v in cab.items()}
@@ -311,10 +312,10 @@ def owasp(url, parametro=None, xml_url=None, seco=False):
         e2, _, c2 = consultar(opener, prueba)
         texto = c2.decode("utf-8", "replace")
         if marcador + "<q>" in texto:
-            avisa("HALLAZGO", (t('web.owasp.reflected_xss', 'XSS reflejado SIN escapar en ?{value} (marcador con <q> literal)', value=_sensitive_label(nombre))))
+            avisa("HALLAZGO", (t('web.owasp.reflected_xss', 'XSS reflejado SIN escapar en ?{value} (marcador con <q> literal)', value=nombre)))
             break
         if marcador in texto:
-            avisa("info", (t('web.owasp.escaped_reflection', '?{value} refleja pero escapa el HTML', value=_sensitive_label(nombre))))
+            avisa("info", (t('web.owasp.escaped_reflection', '?{value} refleja pero escapa el HTML', value=nombre)))
     e2, _, c2 = consultar(opener, f"{url}{'&' if '?' in url else '?'}"
                           f"{'id' if '?' not in url else parametro or 'id'}=1%27")
     texto = c2.decode("utf-8", "replace").lower()

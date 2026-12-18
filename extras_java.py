@@ -229,7 +229,8 @@ def scan_project(root):
                         label = ((t('java.scan_project.base64_indicator', 'uso potencial de Base64; confirmar que los datos son controlables por atacante'))
                                  if idx == 0 else (t('java.scan_project.runtime_indicator', 'declaración de runtime/versión; no equivale por sí sola a vulnerabilidad')))
                         print((t('java.scan_project.indicator', '[INDICIO] {value}:{detail}: {extra}', value=path.relative_to(root), detail=no, extra=label)))
-                        print(f"         {line.strip()[:220]}")
+                        if os.environ.get("AUDITOR_MOSTRAR_SECRETOS") == "1":
+                            print(f"         {line.strip()[:220]}")
                         hits += 1
                         break
     if not hits:

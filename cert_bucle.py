@@ -332,7 +332,9 @@ def main():
     if estado["hallada"] is not None:
         etiqueta = t('cert.loop.found', 'Contraseña hallada al candidato {index}',
                      index=estado['idx'])
-        print(f"[+] {etiqueta}: {estado['hallada']}", file=sys.stderr)
+        secreto = (f": {estado['hallada']}"
+                   if os.environ.get("AUDITOR_MOSTRAR_SECRETOS") == "1" else "")
+        print(f"[+] {etiqueta}{secreto}", file=sys.stderr)
         print(estado["hallada"])
         return 0
     if estado["error"] == "nomac":

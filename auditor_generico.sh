@@ -2596,10 +2596,10 @@ bucle_cert_gpu_wl(){
   rf=$(mktemp)
   if [ "$wl" = - ]; then
     CERT_RESUME_FILE="$rf" "$bin" --ruta "$ruta" --wl - \
-        --max "$CERT_MAX_INTENTOS" --desde "$desde"
+        --max "$CERT_MAX_INTENTOS" --desde "$desde" >/dev/null
   else
     CERT_RESUME_FILE="$rf" "$bin" --ruta "$ruta" --wl "$wl" \
-        --max "$CERT_MAX_INTENTOS" --desde "$desde"
+        --max "$CERT_MAX_INTENTOS" --desde "$desde" >/dev/null
   fi
   rc=$?
   CERT_REANUDA=$(head -n1 "$rf" 2>/dev/null)
@@ -2918,7 +2918,7 @@ probar_clave_gpu(){
   [ "$desde" != 0 ] && { local _i18n_text=; t _i18n_text bash.probar_clave_gpu.resuming_index 'Reanudando desde el índice {desde}' desde "$desde"; info "$_i18n_text"; }
   rf=$(mktemp)
   CERT_RESUME_FILE="$rf" "$bin" --ruta "$ruta" "${args[@]}" \
-      --max "$CERT_MAX_INTENTOS" --desde "$desde"
+      --max "$CERT_MAX_INTENTOS" --desde "$desde" >/dev/null
   rc=$?
   CERT_REANUDA=$(head -n1 "$rf" 2>/dev/null)
   rm -f "$rf"
@@ -3101,7 +3101,9 @@ PY
   if [ "$rc_g" = 0 ] || [ "$rc_c" = 0 ]; then
     # el «Ninguna coincide» del rango que no halló solo confunde tras el hallazgo
     cat "$gpu_d/err" "$cpu_d/err" | grep -v '^\[!\] Ninguna' 1>&2 || true
-    [ "$rc_g" = 0 ] && cat "$gpu_d/out" || cat "$cpu_d/out"
+    if [ "${AUDITOR_MOSTRAR_SECRETOS:-0}" = 1 ]; then
+      [ "$rc_g" = 0 ] && cat "$gpu_d/out" || cat "$cpu_d/out"
+    fi
     rc=0
   else
     cat "$gpu_d/err" "$cpu_d/err" >&2

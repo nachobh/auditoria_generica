@@ -1574,5 +1574,15 @@
   "wps.probe.target": "Target {value} channel {detail} ({extra} {context})",
   "wps.probe.verdict": "Verdict: {value}",
   "wps.probe.wait_help": "seconds to wait before checking health (5..120)",
+  "osint.ping.heading": "Ping to {ip}:",
+  "web.owasp.hidden_server": "hidden",
+  "php.severity.high": "HIGH",
+  "php.severity.medium": "MEDIUM",
+  "php.severity.low": "LOW",
+  "osint.ip.network": "network={value}",
+  "osint.ip.owner": "owner={value}",
+  "osint.domain.missing": "no data",
+  "osint.domain.registration": "registered={value}",
+  "osint.domain.expiration": "expires={value}",
   "wps.probe.wps_silent": "Beacons OK but the AP stopped advertising WPS: the WPS Monitor crashed (parser DoS). It usually returns after restarting the router or reloading the firmware."
 }

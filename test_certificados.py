@@ -21,7 +21,8 @@ def sh(cmd, cwd=None):
 
 def menu(entradas, env=None, timeout=60):
     entorno = dict(os.environ, **(env or {}))
-    return subprocess.run(["bash", str(AUDITOR)], input=entradas,
+    # Estos casos verifican la contraseña hallada con consentimiento explícito.
+    return subprocess.run(["bash", str(AUDITOR), "--mostrar-secretos"], input=entradas,
                           capture_output=True, text=True, timeout=timeout,
                           env=entorno)
 
@@ -149,6 +150,22 @@ class CertificadosTests(unittest.TestCase):
     def test_menu_ficheros_ofrece_apartado_8(self):
         self.navega("0\n")
         self.assertIn("Certificados y claves cifradas", self.proceso.stdout)
+
+    def test_cli_cpu_respeta_consentimiento_secretos(self):
+        for mostrar in (False, True):
+            with tempfile.TemporaryDirectory() as estado:
+                env = dict(os.environ, XDG_STATE_HOME=estado,
+                           XDG_CONFIG_HOME=estado, AUDITOR_IDIOMA="en",
+                           AUDITOR_MOSTRAR_SECRETOS="0")
+                args = ["bash", str(AUDITOR), "--tipo", "cert-crack", "--modo",
+                        "dictionary", "--ruta", str(self.d / "t.p12"),
+                        "--wl", str(self.d / "wl.txt")]
+                if mostrar:
+                    args.append("--mostrar-secretos")
+                r = subprocess.run(args, env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("Password found at candidate 3", r.stderr)
+                self.assertEqual(PASS in r.stdout + r.stderr, mostrar)
 
     def test_diccionario_pkcs12_hallada(self):
         self.navega(f"1\n{self.d / 't.p12'}\n2\n{self.d / 'wl.txt'}\n")
@@ -293,7 +310,8 @@ class CertificadosTests(unittest.TestCase):
                            input=f"mala\n{PASS}\n", capture_output=True,
                            text=True, timeout=120)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn(f"hallada al candidato 2: {PASS}", p.stderr)
+        self.assertIn("hallada al candidato 2", p.stderr)
+        self.assertNotIn(PASS, p.stderr)
 
     def test_sin_limite_max_cero_mas_alla_del_tope_por_defecto(self):
         driver = Path(__file__).with_name("cert_bucle.py")
@@ -591,7 +609,8 @@ class GpuTests(unittest.TestCase):
              str(self.d / "wl42.txt")],
             capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("hallada al candidato 3: 42", r.stderr)
+        self.assertIn("hallada al candidato 3", r.stderr)
+        self.assertNotIn(": 42", r.stderr)
         self.assertEqual(r.stdout.strip(), "42")
         # --desde 3: la respuesta queda atrás → agotada sin falso hallazgo
         r = subprocess.run(
@@ -605,7 +624,7 @@ class GpuTests(unittest.TestCase):
         (self.d / "wl42.txt").write_text("mala1\nmala2\n42\n")
         with tempfile.TemporaryDirectory() as estado:
             r = subprocess.run(
-                ["bash", str(AUDITOR), "--tipo", "cert-crack", "--modo",
+                ["bash", str(AUDITOR), "--mostrar-secretos", "--tipo", "cert-crack", "--modo",
                  "dictionary", "--ruta", str(self.d / "t42.p12"), "--wl",
                  str(self.d / "wl42.txt"), "--motor", "gpu"],
                 capture_output=True, text=True, timeout=120,
@@ -616,7 +635,7 @@ class GpuTests(unittest.TestCase):
                       r.stdout + r.stderr)
         with tempfile.TemporaryDirectory() as estado:
             r = subprocess.run(
-                ["bash", str(AUDITOR), "--tipo", "cert-crack", "--modo",
+                ["bash", str(AUDITOR), "--mostrar-secretos", "--tipo", "cert-crack", "--modo",
                  "dictionary", "--ruta", str(self.d / "t42.p12"), "--wl",
                  str(self.d / "wl42.txt"), "--motor", "gpu"],
                 capture_output=True, text=True, timeout=120,
@@ -633,7 +652,7 @@ class GpuTests(unittest.TestCase):
         # AUDITOR_CERT_MAX=0 (la cota GPU es de índice: repetirla sería no-op).
         with tempfile.TemporaryDirectory() as estado:
             r = subprocess.run(
-                ["bash", str(AUDITOR), "--tipo", "cert-crack", "--modo",
+                ["bash", str(AUDITOR), "--mostrar-secretos", "--tipo", "cert-crack", "--modo",
                  "brute-gpu", "--ruta", str(self.d / "t42.p12"), "--juego",
                  "8", "--longitud", "1"],
                 capture_output=True, text=True, timeout=120,
@@ -694,7 +713,7 @@ class CliCertCrackTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as estado:
             entorno = dict(os.environ, XDG_STATE_HOME=estado, **(env or {}))
             return subprocess.run(
-                ["bash", str(AUDITOR), "--tipo", "cert-crack",
+                ["bash", str(AUDITOR), "--mostrar-secretos", "--tipo", "cert-crack",
                  *[str(a) for a in args]],
                 capture_output=True, text=True, timeout=timeout, env=entorno)
 

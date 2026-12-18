@@ -227,8 +227,10 @@ if [ "$PASO_ASN" = 1 ] && [ "${#IPS_VISTAS[@]}" -gt 0 ]; then
     ab=$(printf '%s' "$j" | jq -r '[.entities[]? | .vcardArray[1][]? | select(.[0]=="email")][0][3] // empty' 2>/dev/null | head -1)
     printf '  %s' "$ip"
     [ -n "$rd" ] && printf '  rdns=%s' "$rd"
-    [ -n "$net" ] && printf '  red=%s' "$net"
-    [ -n "$org" ] && printf '  dueño=%s' "$org"
+    t _aux_net osint.ip.network 'red={value}' value "$net"
+    t _aux_owner osint.ip.owner 'dueño={value}' value "$org"
+    [ -n "$net" ] && printf '  %s' "$_aux_net"
+    [ -n "$org" ] && printf '  %s' "$_aux_owner"
     [ -n "$ab" ] && printf '  abuse=%s' "$ab"
     printf '\n'
   done
@@ -247,7 +249,14 @@ if [ "$PASO_WHOIS" = 1 ] && ! es_ip "$HOST"; then
   if [ "$reg" = "sin dato" ] && [ "$alta" = "sin dato" ]; then
     { _aux_text= ; t _aux_text osint.domain.no_rdap 'sin RDAP público para la TLD de {value} (quienis de la IANA vía rdap.org)' value "$dom"; aviso '  '"$_aux_text"''; }
   fi
-  printf '  registrar=%s\n  alta=%s\n  caduca=%s\n' "$reg" "$alta" "$cad"
+  t _aux_missing osint.domain.missing 'sin dato'
+  reg_visible=$reg; alta_visible=$alta; cad_visible=$cad
+  [ "$reg" = 'sin dato' ] && reg_visible=$_aux_missing
+  [ "$alta" = 'sin dato' ] && alta_visible=$_aux_missing
+  [ "$cad" = 'sin dato' ] && cad_visible=$_aux_missing
+  t _aux_registration osint.domain.registration 'alta={value}' value "$alta_visible"
+  t _aux_expiration osint.domain.expiration 'caduca={value}' value "$cad_visible"
+  printf '  registrar=%s\n  %s\n  %s\n' "$reg_visible" "$_aux_registration" "$_aux_expiration"
   if [ "$alta" != "sin dato" ]; then
     dias=$(( ( $(date +%s) - $(date -d "${alta:0:10}" +%s 2>/dev/null || echo 0) ) / 86400 ))
     [ "$dias" -ge 0 ] && [ "$dias" -le 90 ] && { _aux_text= ; t _aux_text osint.domain.young 'dominio de menos de 90 días ({value}): señal típica de phishing' value "$dias"; aviso '  '"$_aux_text"''; }
@@ -256,7 +265,8 @@ fi
 
 # ---------- ping / traza ----------
 if [ "$PASO_PING" = 1 ] && [ "${#IPS_VISTAS[@]}" -gt 0 ]; then
-  info "Ping a ${IPS_VISTAS[0]}:"
+  t _aux_text osint.ping.heading 'Ping a {ip}:' ip "${IPS_VISTAS[0]}"
+  info "$_aux_text"
   ping -c 3 -W 2 "${IPS_VISTAS[0]}" 2>&1 | tail -2 | sed 's/^/  /'
 fi
 if [ "$PASO_TRAZA" = 1 ] && [ "${#IPS_VISTAS[@]}" -gt 0 ]; then

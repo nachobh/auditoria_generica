@@ -135,8 +135,8 @@ sudo apt-get install -y p7zip-full python3 curl tar john hashcat \
 git clone <la-url-del-repo> kit-auditoria-claves
 cd kit-auditoria-claves
 
-wordlists/descargar_wordlists.sh          # 17 listas, con sha256
-rainbowcrack/build.sh                     # opcional: tablas del nivel 5
+wordlists/descargar_wordlists.sh          # 17 lists, with sha256
+rainbowcrack/build.sh                     # optional: level 5 tables
 ```
 
 The demo requires no downloads: `python3 demo_controles.py`.
@@ -161,11 +161,11 @@ for showing an audit live to a client, the same script can display every questio
 as a native dialog as well as in the terminal:
 
 ```bash
-./auditor_whiptail.sh    # diálogos newt en la terminal (no necesita X)
-./auditor_dialog.sh      # diálogos ncurses en la terminal (no necesita X)
-./auditor_zenity.sh      # diálogos GTK (necesita DISPLAY)
-./auditor_kdialog.sh     # diálogos Qt/KDE (necesita DISPLAY)
-# equivalente sin clon: ./auditor_generico.sh --ui whiptail
+./auditor_whiptail.sh    # newt dialogs in the terminal (no X required)
+./auditor_dialog.sh      # ncurses dialogs in the terminal (no X required)
+./auditor_zenity.sh      # GTK dialogs (requires DISPLAY)
+./auditor_kdialog.sh     # Qt/KDE dialogs (requires DISPLAY)
+# equivalent without a wrapper: ./auditor_generico.sh --ui whiptail
 ```
 
 Option blocks become **lists navigable with arrows/joystick** (the `onboard`
@@ -275,12 +275,12 @@ web examples are initial values; replace them only with authorized targets.
 Command-line usage:
 
 ```bash
-./auditor_generico.sh documento.zip                        # autodetecta
+./auditor_generico.sh documento.zip                        # autodetect
 ./auditor_generico.sh --nivel 1-5 --max-min 120 respaldo.7z
 ./auditor_generico.sh --tipo office --nivel 1-3 informe.xlsx
 ./auditor_generico.sh --tipo hash --modo 0 --nivel 5 hash_md5_ficticio.txt
 ./auditor_generico.sh --tipo wifi captura.cap
-./auditor_generico.sh --motor john --dry-run objetivo.rar   # sólo plan
+./auditor_generico.sh --motor john --dry-run objetivo.rar   # plan only
 ./auditor_generico.sh --tipo externo --externo-cmd './verificador.sh %F %P' fichero.xdf
 ```
 
@@ -378,22 +378,22 @@ on this machine; use the kit's script when sharing the project. No real SSID,
 BSSID, password or interface is embedded in the repository.
 
 ```bash
-# Comprueba el plan sin root, hardware ni archivos de salida.
+# Check the plan without root, hardware or output files.
 ./run_captura_wifi.sh --interfaz wlan0 --ssid 'Red de laboratorio' --dry-run
 
-# Red elegida por SSID: escaneo pasivo, selección exacta y captura de 2 minutos.
+# Network selected by SSID: passive scan, exact match and 2-minute capture.
 sudo ./run_captura_wifi.sh --interfaz wlan0 --ssid 'Red de laboratorio' \
   --escaneo-seg 20 --minutos 2
 
-# AP y canal conocidos: evita el escaneo. Acepta una interfaz ya en modo monitor.
+# Known AP and channel: skip scanning. Accepts an interface already in monitor mode.
 sudo ./run_captura_wifi.sh --interfaz wlan0mon \
   --bssid 02:11:22:33:44:55 --canal 6 --minutos 2
 
-# El mismo SSID en 2,4 y 5 GHz: el canal resuelve cuál de los AP capturar.
+# Same SSID on 2.4 and 5 GHz: the channel determines which AP to capture.
 sudo ./run_captura_wifi.sh --interfaz wlan0 --ssid 'Red de laboratorio' \
   --canal 36 --escaneo-seg 45 --minutos 3
 
-# Conserva sólo la captura original, sin convertirla todavía a 22000.
+# Keep only the original capture, without converting it to 22000 yet.
 sudo ./run_captura_wifi.sh --interfaz wlan0 --ssid 'Red de laboratorio' \
   --canal 6 --minutos 2 --solo-captura
 ```
@@ -456,7 +456,7 @@ confirm WPS PIN is active. Disabling WPS is the mitigation recommended by
 [CERT/CC](https://www.kb.cert.org/vuls/id/723755/).
 
 ```bash
-# Usa el BSSID y canal de un AP propio o autorizado; no incorpores datos reales al repo.
+# Use the BSSID and channel of your own or an authorized AP; do not add real data to the repo.
 ./run_captura_wifi_wps.sh --interfaz wlan0 --bssid 02:11:22:33:44:55 \
   --canal 6 --dry-run
 sudo ./run_captura_wifi_wps.sh --interfaz wlan0 --bssid 02:11:22:33:44:55 \
@@ -575,8 +575,8 @@ sudo ./auditor_generico.sh --tipo wifi-monitor --interfaz wlan0 --accion activar
 sudo ./auditor_generico.sh --tipo wifi-monitor --interfaz wlan0 --accion activar
 sudo ./auditor_generico.sh --tipo wifi-monitor --interfaz wlan0 --accion desactivar
 
-# monitor diferido: el monitor vive solo lo que dura la prueba y el adaptador
-# se recupera solo (útil por SSH, donde activar el monitor tumbaría la sesión)
+# deferred monitor mode: monitor mode lasts only for the test and the adapter
+# recovers automatically (useful over SSH, where enabling monitor mode would kill the session)
 sudo ./auditor_generico.sh --tipo wifi-deauth --interfaz retrasar \
   --bssid 02:11:22:33:44:55 --golpes 10
 ```
@@ -625,7 +625,7 @@ networks correctly. WPS may exist: wash simply may not receive beacons. Always
 check before concluding:
 
 ```bash
-sudo airodump-ng wlp195s0mon   # si ve APs y wash no, el problema es de wash
+sudo airodump-ng wlp195s0mon   # if it sees APs but wash does not, wash is the problem
 ```
 
 Fixes, from general to specific:
@@ -645,7 +645,7 @@ Fixes, from general to specific:
    options:
 
 ```bash
-   sudo modprobe -r <modulo> && sudo modprobe <modulo>    # reset limpio
+   sudo modprobe -r <modulo> && sudo modprobe <modulo>    # clean reset
    ```
 
    For ath9k/ath10k, see `echo 1 | sudo tee /sys/kernel/debug/ieee80211/phy0/ath/...`
@@ -734,9 +734,9 @@ the AP's reassembler. **It does not exploit anything or crash the router**: this
 is a bounded exposure test.
 
 ```bash
-# plan sin permisos
+# plan without elevated privileges
 ./auditor_generico.sh --modo wpsplinter --interfaz wlan0mon --ssid MiRed --dry-run
-# huella real (root, interfaz en modo monitor, librería scapy)
+# actual fingerprint (root, monitor-mode interface, scapy library)
 sudo ./auditor_generico.sh --modo wpsplinter --interfaz wlan0mon --ssid MiRed
 ```
 
@@ -759,9 +759,9 @@ not RCE. Arbitrary execution requires model-specific offsets (on ARM Linux, fixe
 `send_data` hijack).
 
 ```bash
-# plan sin permisos
+# plan without elevated privileges
 ./auditor_generico.sh --modo probe --interfaz wlan0mon --ssid MiRed --dry-run
-# 2 golpes × 12 fragmentos, salud del AP comprobada tras 25 s (RIESGO DoS)
+# 2 strikes × 12 fragments, AP health checked after 25 s (DoS RISK)
 sudo ./auditor_generico.sh --modo probe --interfaz wlan0mon --ssid MiRed
 ```
 
@@ -807,9 +807,9 @@ verification.
 
 ### Man in the middle (mitm-arp)
 ```bash
-# plan sin permisos ni paquetes
+# plan without elevated privileges or packets
 ./auditor_generico.sh --modo mitm --interfaz wlan0 --objetivo 192.168.1.10 --dry-run
-# prueba real en red propia (30 s de envenenamiento)
+# actual test on your own network (30 s of poisoning)
 sudo ./auditor_generico.sh --modo mitm --interfaz wlan0 \
   --objetivo 192.168.1.10 --gateway 192.168.1.1 --tiempo 30
 ```
@@ -1087,8 +1087,8 @@ its letter. Equivalent CLI:
 ```bash
 ./auditor_generico.sh --tipo dni-utils --modo comprobar --dni 12345678Z
 ./auditor_generico.sh --tipo dni-utils --modo aleatorio --cantidad 3
-./auditor_generico.sh --modo dni --dni 12345678-Z   # alias: comprueba
-./auditor_generico.sh --modo dni                    # alias: genera uno
+./auditor_generico.sh --modo dni --dni 12345678-Z   # alias: check
+./auditor_generico.sh --modo dni                    # alias: generate one
 ```
 
 ### URL OSINT: phishing analysis (v1.28.0)
@@ -1118,7 +1118,7 @@ pass through Tor.
 ./auditor_generico.sh --tipo osint --url 'https://bito.li/ELV2Z'
 ./auditor_generico.sh --tipo osint --url 'http://rubioledesma.com' --todo
 ./osint_url.sh https://ejemplo.com --privado doh --max-saltos 6
-./osint_url.sh https://ejemplo.com --privado tor --dry-run   # plan sin red
+./osint_url.sh https://ejemplo.com --privado tor --dry-run   # plan without network access
 ```
 
 Exit codes: 0 analysis completed (each failed step warns separately), 2 usage error,
@@ -1302,7 +1302,7 @@ for script in auditor_generico.sh wordlists/descargar_wordlists.sh rainbowcrack/
 done
 python3 -m unittest -v test_kit test_wifi_capture test_wps_capture test_wifi_monitor \
   test_escaneo_wpsplinter test_oui_lookup test_extras test_regresiones
-# test_extras_web abre un socket local y se ejecuta donde estén permitidos:
+# test_extras_web opens a local socket; run it where local sockets are allowed:
 python3 -m unittest -v test_extras_web
 python3 demo_controles.py
 
@@ -1310,7 +1310,7 @@ printf 'prueba\n' > /tmp/prueba.txt
 printf 'solo_demo_ficticio_03!\n' > /tmp/demo-lista.txt
 7z a -p'solo_demo_ficticio_03!' -tzip /tmp/prueba.zip /tmp/prueba.txt
 ./auditor_generico.sh --yes --nivel 1 --wl /tmp/demo-lista.txt /tmp/prueba.zip
-# esperado: candidato oculto y verificación=ok en resultado.txt
+# expected: hidden candidate and verification=ok in resultado.txt
 ```
 
 ## Languages (Spanish and English)

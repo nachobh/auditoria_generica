@@ -13,6 +13,7 @@ El RCE no se afirma: sin PoC público de grooming de heap, un crash
 observable afirma «primitiva de corrupción reproducible», no shell.
 """
 from i18n import t
+from ui_segura import url_publica
 import argparse
 import socket
 import ssl
@@ -110,7 +111,7 @@ def _fingerprint(url):
         return e.code, e.headers.get("X-Powered-By", ""), \
             e.headers.get("Content-Type", "")
     except Exception as e:
-        return None, "", str(e)
+        return None, "", type(e).__name__
 
 
 def _valido():
@@ -149,7 +150,7 @@ def comprobacion(url, seco):
         return 2
     estado, powered, ct = _fingerprint(url)
     if estado is None:
-        print((t('node.comprobacion.unresponsive', 'SERVICIO_NO_RESPONDE en {value} ({detail})', value=url, detail=ct)))
+        print((t('node.comprobacion.unresponsive', 'SERVICIO_NO_RESPONDE en {value} ({detail})', value=url_publica(url), detail=ct)))
         return 3
     print(('[i] ' + t('node.comprobacion.fingerprint', 'huella: HTTP {value} X-Powered-By={detail} Content-Type={extra}', value=estado, detail=powered or t('node.comprobacion.no_powered_by', '(ninguna)'), extra=ct)))
     base = _plano(url)

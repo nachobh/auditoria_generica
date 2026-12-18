@@ -14,6 +14,7 @@ conservar cuerdas/bytes de la firma (ver README del toolkit del autor).
 """
 
 from i18n import t
+from ui_segura import url_publica
 import argparse
 import os
 import re
@@ -138,12 +139,12 @@ def main():
     if args.url and not origen.exists():
         origen.parent.mkdir(parents=True, exist_ok=True)
         if args.dry_run:
-            print(('Plan: ' + t('firmware.main.download_plan', 'curl -L {value} -o {detail} y escanear con yara', value=args.url, detail=origen)))
+            print(('Plan: ' + t('firmware.main.download_plan', 'curl -L {value} -o {detail} y escanear con yara', value=url_publica(args.url), detail=origen)))
             return 0
         rc = subprocess.run(["curl", "-sSL", "--max-time", "600", "-o", str(origen),
                              args.url], check=False).returncode
         if rc != 0 or not origen.is_file() or origen.stat().st_size == 0:
-            print((t('firmware.main.download_failed', 'Error: descarga fallida ({value})', value=args.url)), file=sys.stderr)
+            print((t('firmware.main.download_failed', 'Error: descarga fallida ({value})', value=url_publica(args.url))), file=sys.stderr)
             return 2
     if not origen.is_file() and not origen.is_dir():
         print((t('firmware.main.missing_input', 'Error: no existe {value} (pasa --url o descarga el firmware de tu operadora a mano)', value=origen)), file=sys.stderr)

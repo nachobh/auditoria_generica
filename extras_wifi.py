@@ -816,8 +816,13 @@ def _conectar_wpa(ssid, clave, interfaz, espera):
     red = (alta.stdout or "").strip()
     for campo, valor in (("ssid", f'"{ssid}"'), ("psk", f'"{clave}"'),
                          ("key_mgmt", "WPA-PSK")):
-        subprocess.run([wpa_cli, "-i", interfaz, "set_network", red, campo,
-                        valor], capture_output=True, timeout=15, check=False)
+        try:
+            subprocess.run([wpa_cli, "-i", interfaz, "set_network", red, campo,
+                            valor], capture_output=True, timeout=15, check=False)
+        except subprocess.TimeoutExpired:
+            # TimeoutExpired contiene argv, incluida la PSK: nunca propagarlo.
+            print(t('wifi.conectar_wpa.supplicant_unresponsive', 'wpa_supplicant no responde por el socket de {value}; prueba el guion grabado o wifi-reset', value=interfaz))
+            return 3
     # OJO: NO hacer reconfigure aquí — recarga el fichero de conf y
     # DESCARTA la red añadida en runtime (select_network respondería FAIL)
     r = subprocess.run([wpa_cli, "-i", interfaz, "select_network", red],
@@ -1762,7 +1767,8 @@ def wps_pins(interfaz, bssid, canal, limite=10, seco=False):
     carpeta = _carpeta_capturas("wpspins_")
     try:
         for indice, pin in enumerate(pines[:limite], 1):
-            registro = open(carpeta / f"pin_{pin}.log", "w", encoding="utf-8")
+            ruta_log = carpeta / f"pin_{indice}.log"
+            registro = open(ruta_log, "w", encoding="utf-8")
             with registro:
                 try:
                     proceso = subprocess.run(
@@ -1772,13 +1778,15 @@ def wps_pins(interfaz, bssid, canal, limite=10, seco=False):
                         check=False, cwd=carpeta, preexec_fn=limitar_log)
                 except subprocess.TimeoutExpired:
                     proceso = None
-            texto = (carpeta / f"pin_{pin}.log").read_text(errors="replace")
+            texto = ruta_log.read_text(errors="replace")
             if proceso is not None and ("PIN Verified" in texto
                                         or "WPS PIN: " in texto
                                         and "successful" in texto):
-                print(((t('wifi.wps_pins.pin_accepted', 'PIN aceptado:') + f" {pin[:2]}**{pin[-2:]} (" + t('wifi.wps_pins.see_report', 'ver') + f" {carpeta / f'pin_{pin}.log'})")))
+                secreto = f" {pin}" if os.environ.get("AUDITOR_MOSTRAR_SECRETOS") == "1" else ""
+                print(t('wifi.wps_pins.pin_accepted', 'PIN aceptado:') + secreto
+                      + " (" + t('wifi.wps_pins.see_report', 'ver') + f" {ruta_log})")
                 return 0
-            print(((f"pin {indice}/{limite}: {pin[:2]}**{pin[-2:]} " + t('wifi.wps_pins.pin_rejected', 'rechazado'))))
+            print(f"pin {indice}/{limite}: " + t('wifi.wps_pins.pin_rejected', 'rechazado'))
         print((t('wifi.wps_pins.no_pin', 'Ningún PIN por defecto del diccionario fue aceptado')))
         return 1
     finally:
