@@ -3,6 +3,20 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.44.3] - 2026-12-18
+### Arreglado (segunda pasada de la prueba real)
+- **Detección de handshake**: se buscaba el token `WPA;` en el fichero
+  hc22000, pero el formato real es `WPA*02*…` — el sondeo nunca habría dado
+  el handshake ni con el EAPOL en la captura. El mock de test se validaba
+  contra sí mismo (stub escribía `WPA;`); ahora el stub escribe formato
+  real y hay test negativo de PMKID-only (`WPA*01*` no es handshake).
+  Verificado además contra una captura WPA2-PSK real (vanhoefm/
+  wifi-example-captures).
+- **Numeración de airodump**: el marcador que se toca en t=0 (`-01.cap`)
+  se «come» el primer nombre y airodump escribe en `-02.cap`; el sondeo y
+  el CSV de clientes ahora globan cualquier `-NN` y eligen la captura más
+  grande en vez de un nombre fijo.
+
 ## [1.44.2] - 2026-12-18
 ### Arreglado (prueba real multi-ataque)
 - Con contraseña SSH (`SSHPASS`+`sshpass`) el comando remoto llevaba

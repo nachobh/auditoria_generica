@@ -38,7 +38,7 @@ for a in "$@"; do
   [[ "$prev" == "-o" ]] && out="$a"
   prev="$a"
 done
-[[ -n "$out" ]] && echo 'WPA;stub-handshake' > "$out"
+[[ -n "$out" ]] && echo 'WPA*02*d3d271caef415a1d528c34cf036ed18a*0200000003*001122334455*66778899aabb*4d69*resto' > "$out"
 exit 0
 """
 STUB_HCX_VACIO = """#!/usr/bin/env bash
@@ -169,6 +169,20 @@ class Ejecucion(unittest.TestCase):
             rc = self._correr_parcheado(STUB_HCX_VACIO)
         self.assertEqual(rc, 3)
         self.assertIn("inconcluyente", buf.getvalue())
+
+    def test_pmkid_solo_no_es_handshake(self):
+        stub = self.bin / "hcx_pmkid"
+        stub.write_text("#!/bin/sh\n"
+                        "out=\"$2\"\n"
+                        "[[ -n \"$out\" ]] && "
+                        "echo 'WPA*01*abc*001122334455*66778899aabb*4d69*0' "
+                        "> \"$out\"\n",
+                        encoding="utf-8")
+        stub.chmod(0o755)
+        base = self.base / "wifi-multi_x"
+        (base.parent / (base.name + "-02.cap")).write_bytes(b"x" * 200)
+        self.assertFalse(extras_multi._handshake(
+            base, str(stub), base.parent / (base.name + ".22000")))
 
     def test_inyector_fallonoes_corta_sondeo(self):
         import io

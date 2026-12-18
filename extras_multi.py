@@ -64,13 +64,18 @@ def _clientes_del_csv(ruta):
 
 
 def _captura_real(base):
-    """El fichero de captura que airodump-ng escribe de verdad (con
-    --output-format pcap esta versión lo llama -01.cap)."""
-    for ext in ("-01.cap", "-01.pcap"):
-        p = Path(str(base) + ext)
-        if p.exists() and p.stat().st_size >= 100:
-            return p
-    return None
+    """El fichero de captura que airodump-ng escribe de verdad: esta versión
+    lo llama -NN.cap y numera saltándose el marcador que tocamos en t=0."""
+    mejor = None
+    for ext in ("cap", "pcap"):
+        for p in base.parent.glob(base.name + "-*." + ext):
+            try:
+                size = p.stat().st_size
+            except OSError:
+                continue
+            if size >= 100 and (mejor is None or size > mejor[0]):
+                mejor = (size, p)
+    return mejor[1] if mejor else None
 
 
 def _handshake(base, conversor, destino):
@@ -85,7 +90,9 @@ def _handshake(base, conversor, destino):
     except (OSError, subprocess.SubprocessError):
         return False
     try:
-        return "WPA;" in destino.read_text(encoding="utf-8",
+        # formato hc22000 real: "WPA*02*…" es handshake EAPOL; "WPA*01*…"
+        # es solo PMKID y NO cuenta como handshake capturado
+        return "WPA*02*" in destino.read_text(encoding="utf-8",
                                            errors="replace")
     except OSError:
         return False
@@ -182,7 +189,7 @@ def wifi_multi(args, seco=False):
     carpeta.mkdir(exist_ok=True)
     base = carpeta / f"wifi-multi_{time.strftime('%Y%m%d-%H%M%S')}"
     (base.parent / (base.name + "-01.cap")).touch()  # t=0: existe = arrancó
-    csv = base.parent / (base.name + "-01.csv")
+    csv = None  # se resuelve al primer glob (airoddump numera -NN.csv)
     destino = base.parent / (base.name + ".22000")
     print("ARTEFACTO=" + str(destino))
     orden, _, describe = _orden_inyector(args, script_dir)
@@ -209,7 +216,9 @@ def wifi_multi(args, seco=False):
     exito = False
     try:
         time.sleep(5)  # ventana mínima para ver asociados en el CSV
-        clientes = _clientes_del_csv(str(csv))
+        csvs = sorted(base.parent.glob(base.name + "-*.csv"),
+                      key=lambda p: p.stat().st_size if p.exists() else 0)
+        clientes = _clientes_del_csv(str(csvs[-1])) if csvs else set()
         if not clientes:
             print(t("multi.no_clients_warning",
                     "AVISO: 0 clientes asociados visibles en el canal; el "
