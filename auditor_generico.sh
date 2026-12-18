@@ -44,7 +44,7 @@ buscar_wl(){
   done
   if [ -f "$WL_DIR/manifest.tsv" ] \
      && awk -F'\t' -v n="$n" '$1==n{ok=1} END{exit ok?0:1}' "$WL_DIR/manifest.tsv"; then
-    PISTAS[wordlists]="wordlists sin descargar ($n): ejecuta wordlists/descargar_wordlists.sh"
+    { local _i18n_text=; t _i18n_text bash.buscar_wl.wordlists_downloading_run 'wordlists sin descargar ({n}): ejecuta wordlists/descargar_wordlists.sh' n "$n"; PISTAS[wordlists]="$_i18n_text"; }
   fi
   return 1
 }
@@ -135,7 +135,7 @@ restaurar_por_hup(){
   [ -n "$mon" ] || return
   [ "$(id -u)" = 0 ] || return
   if runner_dueno_del_monitor; then
-    printf 'aviso: el monitor es de un ciclo diferido vivo: ese ciclo lo restaura al terminar.\n' >&2
+    { local _i18n_text_a=; t _i18n_text_a bash.restaurar_por_hup.warning_monitor_live 'aviso: el monitor es de un ciclo diferido vivo: ese ciclo lo restaura al terminar.'; printf '%s\n' "$_i18n_text_a"; } >&2
     return
   fi
   timeout 20 python3 "$SCRIPT_DIR/extras_wifi.py" wifi-monitor --interfaz "$mon" \
@@ -155,81 +155,19 @@ err(){ printf '[-] %s\n' "$*" >&2; }
 # --idioma > AUDITOR_IDIOMA > preferencia guardada > es (nunca el locale del
 # sistema: LC_ALL=C protege los parsers y un escritorio inglés no debe
 # cambiar la suite de tests).
-declare -A I18N_TXT=()
-I18N_CARGADO=0
+source "$SCRIPT_DIR/i18n.sh"
 IDIOMA=es
 IDIOMA_CLI=
 IDIOMA_FORZAR=0
 IDIOMA_EXPLICITO=0
 IDIOMA_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/kit-auditoria-claves/idioma"
 
-i18n_cargar(){
-  [ "$I18N_CARGADO" -eq 1 ] && return 0
-  I18N_CARGADO=1
-  # UN solo intérprete por arranque: python3 vuelca ambos idiomas en registros
-  # NUL «lang␟clave␟texto» y se leen con read -d '' (una `$( )` por etiqueta
-  # costaría un proceso por mensaje en placas lentas)
-  local sep=$'\037' marca rec resto lang clave txt
-  marca="OK${sep}dump${sep}hecho"
-  while IFS= read -r -d '' rec; do
-    [ "$rec" = "$marca" ] && continue
-    lang=${rec%%"$sep"*}
-    resto=${rec#*"$sep"}
-    clave=${resto%%"$sep"*}
-    txt=${resto#*"$sep"}
-    case "$lang" in
-      es|en) I18N_TXT["$lang.$clave"]=$txt;;
-    esac
-  done < <(python3 "$SCRIPT_DIR/i18n.py" --dump 2>/dev/null)
-}
-
-# t VARIABLE clave respaldo [campo valor ...] — sin subshell: asigna a VARIABLE
-t(){
-  local _v=$1 _k=$2 _r=$3
-  shift 3
-  i18n_cargar
-  local _tpl="${I18N_TXT[$IDIOMA.$_k]-${I18N_TXT[es.$_k]-$_r}}"
-  local _out= _resto _pre _nombre _val _i _encontrado _n
-  while [ -n "$_tpl" ]; do
-    if [ "${_tpl:0:2}" = '{{' ]; then _out+='{'; _tpl=${_tpl:2}
-    elif [ "${_tpl:0:2}" = '}}' ]; then _out+='}'; _tpl=${_tpl:2}
-    elif [[ "$_tpl" == \{* && "$_tpl" == *\}* ]]; then
-      _resto=${_tpl#\{}
-      _nombre=${_resto%%\}*}
-      _encontrado=0
-      if [[ "$_nombre" =~ ^[a-z][a-z0-9_]*$ ]] && [ "$#" -gt 0 ]; then
-        _i=1
-        while [ "$_i" -lt "$#" ]; do
-          if [ "${!_i}" = "$_nombre" ]; then
-            _n=$((_i+1)); _val=${!_n}; _encontrado=1; break
-          fi
-          _i=$((_i+2))
-        done
-      fi
-      if [ "$_encontrado" -eq 1 ]; then
-        _out+="$_val"; _tpl=${_resto#*\}}
-      else
-        _out+='{'; _tpl=${_tpl:1}
-      fi
-    elif [[ "$_tpl" == *\{* ]]; then
-      _pre=${_tpl%%\{*}; _out+="$_pre"; _tpl=${_tpl:${#_pre}}
-    else
-      _out+="$_tpl"; _tpl=
-    fi
-  done
-  printf -v "$_v" '%s' "$_out"
-}
-
-# tr_ clave respaldo [campo valor ...] — variante que imprime (útil dentro de
-# argumentos); cuesta un subshell, úsala solo donde no haya bucle caliente
-tr_(){ local _x; t _x "$@"; printf '%s' "$_x"; }
-
 idioma_guardar(){
   local v=$1 dir=${IDIOMA_FILE%/*} tmp
   case "$v" in es|en) ;; *) return 1;; esac
   [ -n "$dir" ] && [ "${dir:0:1}" = / ] || return 1
   if [ ! -d "$dir" ] && ! mkdir -p -- "$dir"; then
-    aviso "no se puede guardar el idioma (sin permisos en $dir)"; return 1
+    { local _i18n_text=; t _i18n_text bash.info.cannot_save_language 'no se puede guardar el idioma (sin permisos en {dir})' dir "$dir"; aviso "$_i18n_text"; }; return 1
   fi
   chmod 700 -- "$dir" 2>/dev/null
   if [ -L "$IDIOMA_FILE" ] || { [ -e "$IDIOMA_FILE" ] && [ ! -f "$IDIOMA_FILE" ]; }; then
@@ -253,9 +191,9 @@ resolver_idioma(){
     es|en) IDIOMA=$v;;
     '') IDIOMA=es;;
     *) if [ "$origen" = cli ]; then
-         err "idioma desconocido: $v (válido: es|en|preguntar)"; exit 2
+         { local _i18n_text=; t _i18n_text ui.language.unknown_language_valid 'idioma desconocido: {v} (válido: es|en|preguntar)' v "$v"; err "$_i18n_text"; }; exit 2
        fi
-       aviso "idioma inválido o preferencia corrupta ($v): uso español"
+       { local _i18n_text=; t _i18n_text ui.language.invalid_language_corrupt 'idioma inválido o preferencia corrupta ({v}): uso español' v "$v"; aviso "$_i18n_text"; }
        IDIOMA=es;;
   esac
   if [ -n "$IDIOMA_CLI" ] || [ -n "${AUDITOR_IDIOMA:-}" ]; then
@@ -353,211 +291,197 @@ es_modo_extra(){
 }
 
 uso(){
-cat <<'EOF'
-auditor_generico.sh — auditoría guiada de contraseñas (de lo simple a lo complejo)
-
-Uso: auditor_generico.sh [opciones] [fichero]
-
-Tipos (--tipo):
-  cert-crack  certificados/claves cifradas por CLI: --ruta F
-              --modo dictionary|brute-cpu|brute-gpu|brute-both
-              (--wl ruta|all para diccionario; --dni-formato
-              mayus|min|guion-mayus|guion-min para el espacio DNI;
-              --juego 1-8 --longitud N para fuerza bruta genérica;
-              --ultima-palabra X reanuda tras la última probada)
-  dni-utils   utilidades DNI por CLI: --modo comprobar --dni 12345678Z
-              (acepta 12345678Z/-Z/z/-z) o --modo aleatorio
-              [--cantidad N]; alias corto: --modo dni
-  osint       análisis de infraestructura de una URL (phishing/OSINT):
-              --url 'https://…' [--privado directo|doh|tor] [--todo]
-              [--max-saltos N] [--dry-run]; cadena de redirecciones con
-              cabeceras (Server, X-ServerIndex, Via, cookies), certificado
-              TLS, DNS/rDNS, RDAP de IPs (dueño/abuse) y del dominio
-              (registrar, alta, caducidad), título y marcas de la página
-              final; --todo añade ping y traceroute. --privado doh cifra las
-              consultas DNS (Quad9); --privado tor saca HTTP y RDAP por Tor
-              (el destino no ve tu IP; ping y traza se desactivan)
-  archivo  fichero cifrado (rar/zip/7z/pdf/keepass, autodetecta)
-  office   doc/xls/ppt y variantes office (docx/xlsx/pptx/odt...)
-  wifi     captura .cap/.pcap/.hccapx o hash .22000
-  hash     hash suelto (hex 16/32/40/64 o formato $...$)
-  externo  formato no reconocido (p.ej. .xdf): usa un verificador externo
-  auto     detección por extensión y magia (por defecto)
-  web-login     intentos acotados contra login tipo WordPress (HTTPS o localhost)
-  web-basic     intentos acotados contra autenticación HTTP Basic (HTTPS o localhost)
-  web-sqli      comparación booleana de un formulario GET (sin extraer datos)
-  zip-conocido  prueba de texto conocido contra ZipCrypto heredado
-  pdf-permisos  restricciones PDF frente a contraseña de apertura
-  wifi-wps-pin  observación WPS + hasta 5 pruebas PIN con Reaver
-  wifi-pmkid    adquisición dirigida de PMKID con hcxdumptool
-  wifi-deauth   inyección de desautenticación (aireplay-ng) para forzar el handshake
-  wifi-wps-scan escaneo pasivo de objetivos WPS con wash (bloqueo +
-                fabricante/modelo vía WPS o MAC, aviso si coincide con
-                la lista pública de marcas citadas en WPSplinter)
-  wifi-monitor  activa/desactiva modo monitor en una interfaz WiFi propia
-                (en los modos WiFi de monitor, el menú acepta «retrasar» o
-                «retrasar:<interfaz>» y la CLI «--interfaz retrasar»: el
-                monitor se activa SOLO durante la prueba, en un ciclo
-                desasado que lo desactiva y reconecta WiFi al terminar,
-                aunque la prueba tumbe el propio SSH; tope
-                AUDITOR_MON_DIFERIDO_MAXS s, logs en monitor_diferido/)
-  --ui <consola|whiptail|dialog|zenity|kdialog> (o AUDITOR_UI=<ui>): menú
-                guiado con diálogos nativos además de la terminal; los
-                clones auditor_whiptail.sh / auditor_dialog.sh /
-                auditor_zenity.sh / auditor_kdialog.sh arrancan cada UI
-                (pensados para R36S con joystick o tablets Armbian)
-  --idioma <es|en|preguntar> (o AUDITOR_IDIOMA=es|en): idioma de la
-                interfaz; español por defecto. La primera vez que entras por
-                el menú interactivo se pregunta y se guarda la preferencia en
-                ~/.config/kit-auditoria-claves/idioma (--idioma preguntar la
-                cambia cuando quieras). Colabora añadiendo i18n/<idioma>.json.
-  wifi-mac      cambia/randomiza la MAC de la interfaz (--mac AA:..|random)
-                o la restaura de fábrica (--restaurar)
-  live-scan     escaneo vivo por emanación con watch+nmcli (sin monitor;
-                Ctrl-C para salir); cae al escaneo clásico si faltan
-  wifi-reset    reinicia la interfaz WiFi (link down/up + reconexión
-                NetworkManager); con --con-driver llega al rebind del driver
-                PCI, para tarjetas colgadas que no responden a un down/up
-  wifi-conectar conecta a una red WiFi con nmcli (--ssid, --pass; sin --pass
-                pregunta sin eco) y graba un guion .sh (modo 700) para
-                reconectar a mano; si tu sesión va por esa interfaz, avisa
-                de que SSH caerá y hay que reconectar (el guion ya está en
-                disco antes de intentar la conexión)
-  eventos       imprime el diario de eventos del kit (--lineas N, por defecto
-                40): qué se lanzó, cuándo y qué pasó al reconectar, en disco
-                con fsync — se lee tras un reinicio para el post-mortem
-                (equivalente a airmon-ng start/stop; --listar para ver
-                interfaces, --accion activar|desactivar, --forzar para
-                tocar la interfaz de tu ruta por defecto)
-  wifi-escanear escaneo del entorno y lista numerada de objetivos; deja el
-                modo monitor activo (sólo wifi-monitor --accion desactivar
-                lo quita)
-  wifi-wpsplinter huella activa de WPSplinter (desbordamiento WPS en monitores
-                Broadcom, Quentin Kaiser oct-2026): envía EAP fragmentados y
-                clasifica el reensamblador del AP sin explotarlo
-  wpsplinter-probar provocación acotada WPSplinter: fragmentos de continuación
-                que desbordan el reensamblador y comprobación de salud del AP
-                tras cada golpe. RIESGO REAL DE DoS (1-5 golpes)
-  firmware-yara  triage YARA de firmwares de router (cualquier modelo y
-                proveedor): extrae contenedores y aplica las reglas Broadcom
-                WPS Monitor del toolkit de Quentin Kaiser
-  wifi-wep      captura de IVs y crackeo WEP con aircrack-ng (red legada)
-  wifi-wpa3     captura de SAE/EAPOL (WPA3) con hcxdumptool y conversión a
-                formato 22000 para crackearla con el flujo normal
-  wifi-evil-twin clon abierto del SSID con hostapd+dnsmasq: cuenta qué
-                dispositivos se asocian solos (riesgo KARMA/evil twin)
-  wifi-evil-capture evil twin capturamanos: clona ESSID+BSSID exactos con
-                WPA2-PSK dummy, desautentica a los clientes del AP real y
-                captura sus handshakes de reintento (ofrece crackear al
-                terminar)
-  wifi-enterprise detección de APs 802.1X (AUTH=MGT) y guía de eaphammer
-  wifi-krack    comprobación lado cliente: versiones wpa_supplicant/hostapd
-                vs KRACK y FragAttacks (el ataque activo es fuera de ámbito)
-  wps-pins      PINes WPS por defecto de fabricante (wordlists/
-                wps_pins_fabricante.txt) con Reaver, acotado por intentos
-  ble-recon     descubrimiento Bluetooth/BLE acotado con bluetoothctl
-  php-audit     huella de versión PHP + CVE-2026-109618/109619 del core
-                (RCE sin autenticar, 5.4–8.5.11), phpinfo() expuesto y LFI
-                por wrapper php://filter; imprime el checklist clásico
-  php-checklist checklist de exploits clásicos de PHP (bugbase, hacktricks,
-                gist de funciones de explotación, netsolutions) sin red
-  php-cve       primitiva session.upload_progress de CVE-2026-109618/109619
-                con el script de investigación Masriyan/php2shell
-  node2shell    Node2Shell CVE-2026-111497: RCE por Brotli en Node.js
-                (<22.23.4/24.22.1/26.12.1); comprobación o ataque acotado
-  litellm-check LiteLLM 1.107.0: proxy comprometido (huella remota),
-                entorno Python a fichero limpio o esta máquina (--sistema)
-  java-audit   Java4Shell CVE-2026-114938: versiones JVM, CPU AVX-512,
-                intrínseca Base64, JVM activas e indicios en el proyecto;
-                auditoría local sin payload que pueda provocar DoS/RCE
-  sshole        *sshole CVE-2026-123158: bypass de contraseña en sshd
-                sobre musl/Alpine (contraseña de 257-1024 bytes en
-                cuentas sin contraseña); local, remoto o explotación
-                (third_party, MIT): passive=sonda inerte, --activo añade
-                evasión de filtros + carrera; --sink-scan busca LFI
-  php-static    análisis estático de código PHP (reglas de sumideros con
-                entrada de red, inspirado en Vulny/vuln-scan/Cobra):
-                RCE, LFI, deserialización, XSS, SQLi; fichero:línea
-  web-owasp     barrido OWASP rápido (~20 peticiones): cabeceras, cookies,
-                .git/.env, XSS reflejado, SQLi por error, open redirect,
-                CRLF, TRACE, datos sensibles y XXE (--xml-url)
-  sdr-check     comprobación de dongle RTL-SDR y utilidades rtl-sdr
-  mitm-arp      envenenamiento ARP acotado (bettercap) en red propia o autorizada
-  ssh-brute     intentos acotados de contraseña SSH con sshpass
-  ftp-brute     intentos acotados de contraseña FTP con ftplib
-  cred-scan     búsqueda de credenciales expuestas en ficheros (enmascarada)
-  wasm          inventario estático de imports y exports
-  captura-wifi  lanza run_captura_wifi.sh (captura dirigida; alias: captura)
-  captura-wps   lanza run_captura_wifi_wps.sh (evidencia pasiva WPS)
-  reaver-largo  lanza run_reaver_largo.sh (ataque WPS PIN prolongado)
-  mascara-larga lanza run_mascara_larga.sh (máscaras largas reanudables)
-  variantes     lanza generar_variantes.py (listas derivadas de semillas)
-  demo          lanza demo_controles.py (demostración con datos ficticios)
-  test          lanza los tests del kit (python3 -m unittest)
-
-Niveles (--nivel): 1..5 o rango 1-3 (por defecto 1-3)
-  1) probado inmediato          2) diccionarios comunes
-  3) listas grandes + reglas    4) listas masivas, combinaciones
-  5) máscaras y rainbow tables
-
-Opciones:
-  --modo NOMBRE                alias de --tipo con nombres cortos:
-                               wps, wps-scan, pmkid, deauth, monitor, ssh, ftp,
-                               cred, web-login, web-basic, web-sqli,
-                               zip-conocido, pdf-permisos, wasm, jvm (o el
-                               nombre largo completo)
-  --tiempo N                   atajo según el modo: segundos para pmkid y
-                               wps-scan; segundos bkcrack para zip-conocido;
-                               minutos (--max-min) en objetivos offline
-  --desde-trabajo NOMBRE  en auditorías offline, omite los trabajos del plan
-              anteriores a NOMBRE (el punto que imprime el auditor al
-              interrumpir con Ctrl-C); el trabajo nombrado sí se ejecuta
-  --motor auto|hashcat|john    motor principal (por defecto auto; alias: --tool)
-  --cpu N|auto                 limitar los motores a N núcleos de CPU con
-                               taskset (por defecto auto = sin límite)
-  --carga 1-4                  nivel de carga hashcat (-w; por defecto 4)
-  --modo N                     modo hashcat para hash crudo (ej. 0, 1000)
-  --formato NOMBRE             formato john si hay duda (auto por defecto)
-  --dry-run                    plan sin motores/verificadores ni archivos nuevos
-  --ampliar                    añade PIN cortos y variantes de listas propias
-  --guardar-secretos           conserva contraseña, potfiles y logs locales
-  --mostrar-secretos           imprime la contraseña hallada (útil sin
-                               --guardar-secretos; el menú pregunta por ambas)
-  --yes                        no pregunta: acepta los valores por defecto
-  --sin-calibrar               no mide la velocidad (estimaciones aproximadas)
-  --max-min N                  omite trabajos estimados en más de N minutos
-  --wl A,B,...                 listas propias que sustituyen a los niveles 1 y 2
-                               («@todos» = todas las de wordlists/)
-  --externo-cmd 'CMD %F %P'    verificador externo para formato externo
-                               (%P=candidato, %F=fichero; argumentos independientes)
-  --rainbow-dir DIR            directorio con tablas .rt para rcrack
-  --version                    versión del script
-  --help                       esta ayuda
-
-Ejemplos:
-  auditor_generico.sh /ruta/este.rar
-  auditor_generico.sh --nivel 1-5 --max-min 240 /ruta/documento.zip
-  auditor_generico.sh --tipo externo --externo-cmd '/ruta/verificador.sh %P' fichero.xdf
-  auditor_generico.sh --tipo hash --modo 0 --nivel 5 hash_md5.txt
-  auditor_generico.sh --tipo web-login --url https://ejemplo.invalid/wp-login.php --usuario demo --dry-run
-  auditor_generico.sh --modo pmkid --interfaz wlan0 --bssid 02:11:22:33:44:55 --canal 6 --tiempo 600 --dry-run
-  auditor_generico.sh --modo ssh --host 192.168.1.50 --usuario ana --limite-intentos 200
-  auditor_generico.sh --tipo zip-conocido ejemplos/extras/zipcrypto_demo.zip --entrada texto_conocido.txt --plano ejemplos/extras/texto_conocido.txt
-
-Variables de entorno (opcional):
-  AUDITOR_WORDLISTS        directorio con las wordlists (por defecto ./wordlists)
-  AUDITOR_CERT_MAX         tope de intentos en certificados (por defecto
-                           100000; 0 = sin límite). Se lee al arrancar: para
-                           cambiarlo hay que relanzar el script, no hay forma
-                           de modificar una tanda en marcha.
-  AUDITOR_CERT_PAR         procesos de verificación en paralelo (por defecto nproc)
-  AUDITOR_HASHCAT          ruta al binario de hashcat
-  AUDITOR_JOHN             ruta al binario de john
-  AUDITOR_RULES            directorio de reglas hashcat
-  AUDITOR_RAINBOW          directorio con rcrack/rtgen
-  AUDITOR_RAINBOW_TABLES   directorio con tablas .rt
-  AUDITORIA_DIR            directorio de resultados (por defecto ~/auditoria_logs)
-EOF
+local _i18n_help_0= _i18n_help_1= _i18n_help_2= _i18n_help_3= _i18n_help_4= _i18n_help_5= _i18n_help_6= _i18n_help_7= _i18n_help_8= _i18n_help_9= _i18n_help_10= _i18n_help_11= _i18n_help_12= _i18n_help_13= _i18n_help_14= _i18n_help_15= _i18n_help_16= _i18n_help_17= _i18n_help_18= _i18n_help_19= _i18n_help_20= _i18n_help_21= _i18n_help_22= _i18n_help_23= _i18n_help_24= _i18n_help_25= _i18n_help_26= _i18n_help_27= _i18n_help_28= _i18n_help_29= _i18n_help_30= _i18n_help_31= _i18n_help_32= _i18n_help_33= _i18n_help_34= _i18n_help_35= _i18n_help_36= _i18n_help_37= _i18n_help_38= _i18n_help_39= _i18n_help_40= _i18n_help_41= _i18n_help_42= _i18n_help_43= _i18n_help_44= _i18n_help_45= _i18n_help_46= _i18n_help_47= _i18n_help_48= _i18n_help_49= _i18n_help_50= _i18n_help_51= _i18n_help_52= _i18n_help_53= _i18n_help_54= _i18n_help_55= _i18n_help_56= _i18n_help_57= _i18n_help_58= _i18n_help_59= _i18n_help_60= _i18n_help_61= _i18n_help_62= _i18n_help_63= _i18n_help_64= _i18n_help_65= _i18n_help_66= _i18n_help_67= _i18n_help_68= _i18n_help_69= _i18n_help_70= _i18n_help_71= _i18n_help_72= _i18n_help_73= _i18n_help_74= _i18n_help_75= _i18n_help_76= _i18n_help_77= _i18n_help_78= _i18n_help_79= _i18n_help_80= _i18n_help_81= _i18n_help_82= _i18n_help_83= _i18n_help_84= _i18n_help_85= _i18n_help_86= _i18n_help_87= _i18n_help_88= _i18n_help_89= _i18n_help_90= _i18n_help_91= _i18n_help_92= _i18n_help_93= _i18n_help_94= _i18n_help_95= _i18n_help_96= _i18n_help_97= _i18n_help_98= _i18n_help_99= _i18n_help_100= _i18n_help_101= _i18n_help_102= _i18n_help_103= _i18n_help_104= _i18n_help_105= _i18n_help_106= _i18n_help_107= _i18n_help_108= _i18n_help_109= _i18n_help_110= _i18n_help_111= _i18n_help_112= _i18n_help_113= _i18n_help_114= _i18n_help_115= _i18n_help_116= _i18n_help_117= _i18n_help_118= _i18n_help_119= _i18n_help_120= _i18n_help_121= _i18n_help_122= _i18n_help_123= _i18n_help_124= _i18n_help_125= _i18n_help_126= _i18n_help_127= _i18n_help_128= _i18n_help_129= _i18n_help_130= _i18n_help_131= _i18n_help_132= _i18n_help_133= _i18n_help_134= _i18n_help_135= _i18n_help_136= _i18n_help_137= _i18n_help_138= _i18n_help_139= _i18n_help_140= _i18n_help_141= _i18n_help_142= _i18n_help_143= _i18n_help_144= _i18n_help_145= _i18n_help_146= _i18n_help_147= _i18n_help_148= _i18n_help_149= _i18n_help_150= _i18n_help_151= _i18n_help_152= _i18n_help_153= _i18n_help_154= _i18n_help_155= _i18n_help_156= _i18n_help_157= _i18n_help_158= _i18n_help_159= _i18n_help_160= _i18n_help_161= _i18n_help_162= _i18n_help_163= _i18n_help_164= _i18n_help_165= _i18n_help_166= _i18n_help_167= _i18n_help_168= _i18n_help_169= _i18n_help_170= _i18n_help_171= _i18n_help_172= _i18n_help_173= _i18n_help_174= _i18n_help_175= _i18n_help_176= _i18n_help_177= _i18n_help_178= _i18n_help_179= _i18n_help_180= _i18n_help_181= _i18n_help_182= _i18n_help_183= _i18n_help_184= _i18n_help_185= _i18n_help_186= _i18n_help_187= _i18n_help_188=
+  t _i18n_help_0 cli.help.auditor_generico_sh 'auditor_generico.sh — auditoría guiada de contraseñas (de lo simple a lo complejo)'
+  t _i18n_help_1 cli.help.usage_auditor_generico 'Uso: auditor_generico.sh [opciones] [fichero]'
+  t _i18n_help_2 cli.help.types 'Tipos (--tipo):'
+  t _i18n_help_3 cli.help.certificados_claves_encrypted 'certificados/claves cifradas por CLI: --ruta F'
+  t _i18n_help_4 cli.help.dictionary_brute_cpu '--modo dictionary|brute-cpu|brute-gpu|brute-both'
+  t _i18n_help_5 cli.help.path_dictionary '(--wl ruta|all para diccionario; --dni-formato'
+  t _i18n_help_6 cli.help.mayus_min_guion 'mayus|min|guion-mayus|guion-min para el espacio DNI;'
+  t _i18n_help_7 cli.help.n_generic_brute '--juego 1-8 --longitud N para fuerza bruta genérica;'
+  t _i18n_help_8 cli.help.resume_option '--ultima-palabra X reanuda tras la última probada)'
+  t _i18n_help_9 cli.help.dni_utilities_cli 'utilidades DNI por CLI: --modo comprobar --dni 12345678Z'
+  t _i18n_help_10 cli.help.accepts_z_z '(acepta 12345678Z/-Z/z/-z) o --modo aleatorio'
+  t _i18n_help_11 cli.help.n_short_alias '[--cantidad N]; alias corto: --modo dni'
+  t _i18n_help_12 cli.help.infrastructure_analysis_url 'análisis de infraestructura de una URL (phishing/OSINT):'
+  t _i18n_help_13 cli.help.https_direct_doh '--url '"'"'https://…'"'"' [--privado directo|doh|tor] [--todo]'
+  t _i18n_help_14 cli.help.n_chain_redirects '[--max-saltos N] [--dry-run]; cadena de redirecciones con'
+  t _i18n_help_15 cli.help.headers_server_x 'cabeceras (Server, X-ServerIndex, Via, cookies), certificado'
+  t _i18n_help_16 cli.help.tls_dns_rdns 'TLS, DNS/rDNS, RDAP de IPs (dueño/abuse) y del dominio'
+  t _i18n_help_17 cli.help.register_registration_expiration '(registrar, alta, caducidad), título y marcas de la página'
+  t _i18n_help_18 cli.help.end_adds_ping 'final; --todo añade ping y traceroute. --privado doh cifra las'
+  t _i18n_help_19 cli.help.queries_dns_quad9 'consultas DNS (Quad9); --privado tor saca HTTP y RDAP por Tor'
+  t _i18n_help_20 cli.help.destination_see_ip '(el destino no ve tu IP; ping y traza se desactivan)'
+  t _i18n_help_21 cli.help.encrypted_file_rar 'fichero cifrado (rar/zip/7z/pdf/keepass, autodetecta)'
+  t _i18n_help_22 cli.help.doc_xls_ppt 'doc/xls/ppt y variantes office (docx/xlsx/pptx/odt...)'
+  t _i18n_help_23 cli.help.captures_cap_pcap 'captura .cap/.pcap/.hccapx o hash .22000'
+  t _i18n_help_24 cli.help.loose_hash_hex 'hash suelto (hex 16/32/40/64 o formato $...$)'
+  t _i18n_help_25 cli.help.unrecognized_format_e 'formato no reconocido (p.ej. .xdf): usa un verificador externo'
+  t _i18n_help_26 cli.help.extension_magic_detection 'detección por extensión y magia (por defecto)'
+  t _i18n_help_27 cli.help.limited_attempts_against 'intentos acotados contra login tipo WordPress (HTTPS o localhost)'
+  t _i18n_help_28 cli.help.bounded_attempts_against 'intentos acotados contra autenticación HTTP Basic (HTTPS o localhost)'
+  t _i18n_help_29 cli.help.boolean_comparison_get 'comparación booleana de un formulario GET (sin extraer datos)'
+  t _i18n_help_30 cli.help.test_known_text 'prueba de texto conocido contra ZipCrypto heredado'
+  t _i18n_help_31 cli.help.pdf_restrictions_vs 'restricciones PDF frente a contraseña de apertura'
+  t _i18n_help_32 cli.help.wps_observation_up 'observación WPS + hasta 5 pruebas PIN con Reaver'
+  t _i18n_help_33 cli.help.targeted_acquisition_pmkid 'adquisición dirigida de PMKID con hcxdumptool'
+  t _i18n_help_34 cli.help.deauthentication_injection_aireplay 'inyección de desautenticación (aireplay-ng) para forzar el handshake'
+  t _i18n_help_35 cli.help.passive_scanning_wps 'escaneo pasivo de objetivos WPS con wash (bloqueo +'
+  t _i18n_help_36 cli.help.fabricante_modelo_via 'fabricante/modelo vía WPS o MAC, aviso si coincide con'
+  t _i18n_help_37 cli.help.public_list_brands 'la lista pública de marcas citadas en WPSplinter)'
+  t _i18n_help_38 cli.help.activa_desactiva_monitor 'activa/desactiva modo monitor en una interfaz WiFi propia'
+  t _i18n_help_39 cli.help.monitor_wifi_modes '(en los modos WiFi de monitor, el menú acepta «retrasar» o'
+  t _i18n_help_40 cli.help.delay_interface_cli '«retrasar:<interfaz>» y la CLI «--interfaz retrasar»: el'
+  t _i18n_help_41 cli.help.monitor_activates_during 'monitor se activa SOLO durante la prueba, en un ciclo'
+  t _i18n_help_42 cli.help.detached_deactivates_reconnects 'desasado que lo desactiva y reconecta WiFi al terminar,'
+  t _i18n_help_43 cli.help.although_test_knocks 'aunque la prueba tumbe el propio SSH; tope'
+  t _i18n_help_44 cli.help.auditor_mon_diferido 'AUDITOR_MON_DIFERIDO_MAXS s, logs en monitor_diferido/)'
+  t _i18n_help_45 cli.help.consola_whiptail_dialog '--ui <consola|whiptail|dialog|zenity|kdialog> (o AUDITOR_UI=<ui>): menú'
+  t _i18n_help_46 cli.help.guided_native_dialogs 'guiado con diálogos nativos además de la terminal; los'
+  t _i18n_help_47 cli.help.clones_auditor_whiptail 'clones auditor_whiptail.sh / auditor_dialog.sh /'
+  t _i18n_help_48 cli.help.auditor_zenity_sh 'auditor_zenity.sh / auditor_kdialog.sh arrancan cada UI'
+  t _i18n_help_49 cli.help.designed_r36s_joystick '(pensados para R36S con joystick o tablets Armbian)'
+  t _i18n_help_50 cli.help.es_en_ask '--idioma <es|en|preguntar> (o AUDITOR_IDIOMA=es|en): idioma de la'
+  t _i18n_help_51 cli.help.interface_spanish_default 'interfaz; español por defecto. La primera vez que entras por'
+  t _i18n_help_52 cli.help.interactive_menu_asked 'el menú interactivo se pregunta y se guarda la preferencia en'
+  t _i18n_help_53 cli.help.config_kit_auditoria '~/.config/kit-auditoria-claves/idioma (--idioma preguntar la'
+  t _i18n_help_54 cli.help.change_whenever_want 'cambia cuando quieras). Colabora añadiendo i18n/<idioma>.json.'
+  t _i18n_help_55 cli.help.cambia_randomiza_mac 'cambia/randomiza la MAC de la interfaz (--mac AA:..|random)'
+  t _i18n_help_56 cli.help.restore_factory 'o la restaura de fábrica (--restaurar)'
+  t _i18n_help_57 cli.help.live_emanation_scan 'escaneo vivo por emanación con watch+nmcli (sin monitor;'
+  t _i18n_help_58 cli.help.ctrl_c_exit 'Ctrl-C para salir); cae al escaneo clásico si faltan'
+  t _i18n_help_59 cli.help.restart_wifi_interface 'reinicia la interfaz WiFi (link down/up + reconexión'
+  t _i18n_help_60 cli.help.networkmanager_reach_driver 'NetworkManager); con --con-driver llega al rebind del driver'
+  t _i18n_help_61 cli.help.pci_hanging_cards 'PCI, para tarjetas colgadas que no responden a un down/up'
+  t _i18n_help_62 cli.help.connect_wifi_network 'conecta a una red WiFi con nmcli (--ssid, --pass; sin --pass'
+  t _i18n_help_63 cli.help.question_echo_save 'pregunta sin eco) y graba un guion .sh (modo 700) para'
+  t _i18n_help_64 cli.help.reconnect_hand_session 'reconectar a mano; si tu sesión va por esa interfaz, avisa'
+  t _i18n_help_65 cli.help.ssh_fall_reconnect 'de que SSH caerá y hay que reconectar (el guion ya está en'
+  t _i18n_help_66 cli.help.disk_before_trying 'disco antes de intentar la conexión)'
+  t _i18n_help_67 cli.help.prints_kit_event 'imprime el diario de eventos del kit (--lineas N, por defecto'
+  t _i18n_help_68 cli.help.what_released_what '40): qué se lanzó, cuándo y qué pasó al reconectar, en disco'
+  t _i18n_help_69 cli.help.fsync_read_after 'con fsync — se lee tras un reinicio para el post-mortem'
+  t _i18n_help_70 cli.help.equivalent_airmon_ng '(equivalente a airmon-ng start/stop; --listar para ver'
+  t _i18n_help_71 cli.help.interfaces_enable_disable 'interfaces, --accion activar|desactivar, --forzar para'
+  t _i18n_help_72 cli.help.touch_interface_default 'tocar la interfaz de tu ruta por defecto)'
+  t _i18n_help_73 cli.help.environment_scanning_numbered 'escaneo del entorno y lista numerada de objetivos; deja el'
+  t _i18n_help_74 cli.help.active_monitor_mode 'modo monitor activo (sólo wifi-monitor --accion desactivar'
+  t _i18n_help_75 cli.help.remove 'lo quita)'
+  t _i18n_help_76 cli.help.wpsplinter_active_footprint 'huella activa de WPSplinter (desbordamiento WPS en monitores'
+  t _i18n_help_77 cli.help.broadcom_quentin_kaiser 'Broadcom, Quentin Kaiser oct-2026): envía EAP fragmentados y'
+  t _i18n_help_78 cli.help.classify_ap_reassembler 'clasifica el reensamblador del AP sin explotarlo'
+  t _i18n_help_79 cli.help.limited_provocation_wpsplinter 'provocación acotada WPSplinter: fragmentos de continuación'
+  t _i18n_help_80 cli.help.overflowing_reassembler_ap 'que desbordan el reensamblador y comprobación de salud del AP'
+  t _i18n_help_81 cli.help.after_each_hit 'tras cada golpe. RIESGO REAL DE DoS (1-5 golpes)'
+  t _i18n_help_82 cli.help.yara_triage_router 'triage YARA de firmwares de router (cualquier modelo y'
+  t _i18n_help_83 cli.help.provider_pull_containers 'proveedor): extrae contenedores y aplica las reglas Broadcom'
+  t _i18n_help_84 cli.help.wps_quentin_kaiser 'WPS Monitor del toolkit de Quentin Kaiser'
+  t _i18n_help_85 cli.help.capturing_ivs_cracking 'captura de IVs y crackeo WEP con aircrack-ng (red legada)'
+  t _i18n_help_86 cli.help.capture_sae_eapol 'captura de SAE/EAPOL (WPA3) con hcxdumptool y conversión a'
+  t _i18n_help_87 cli.help.format_crack_normal 'formato 22000 para crackearla con el flujo normal'
+  t _i18n_help_88 cli.help.open_clone_ssid 'clon abierto del SSID con hostapd+dnsmasq: cuenta qué'
+  t _i18n_help_89 cli.help.devices_associate_themselves 'dispositivos se asocian solos (riesgo KARMA/evil twin)'
+  t _i18n_help_90 cli.help.evil_twin_handcapture 'evil twin capturamanos: clona ESSID+BSSID exactos con'
+  t _i18n_help_91 cli.help.wpa2_psk_dummy 'WPA2-PSK dummy, desautentica a los clientes del AP real y'
+  t _i18n_help_92 cli.help.captures_their_retry 'captura sus handshakes de reintento (ofrece crackear al'
+  t _i18n_help_93 cli.help.finish 'terminar)'
+  t _i18n_help_94 cli.help.aps_x_auth 'detección de APs 802.1X (AUTH=MGT) y guía de eaphammer'
+  t _i18n_help_95 cli.help.client_side_checking 'comprobación lado cliente: versiones wpa_supplicant/hostapd'
+  t _i18n_help_96 cli.help.vs_krack_fragattacks 'vs KRACK y FragAttacks (el ataque activo es fuera de ámbito)'
+  t _i18n_help_97 cli.help.wps_pins_manufacturer 'PINes WPS por defecto de fabricante (wordlists/'
+  t _i18n_help_98 cli.help.wps_pins_fabricante 'wps_pins_fabricante.txt) con Reaver, acotado por intentos'
+  t _i18n_help_99 cli.help.bluetooth_ble_discovery 'descubrimiento Bluetooth/BLE acotado con bluetoothctl'
+  t _i18n_help_100 cli.help.php_version_footprint 'huella de versión PHP + CVE-2026-109618/109619 del core'
+  t _i18n_help_101 cli.help.rce_unauthenticated_phpinfo '(RCE sin autenticar, 5.4–8.5.11), phpinfo() expuesto y LFI'
+  t _i18n_help_102 cli.help.wrapper_php_filter 'por wrapper php://filter; imprime el checklist clásico'
+  t _i18n_help_103 cli.help.checklist_classic_php 'checklist de exploits clásicos de PHP (bugbase, hacktricks,'
+  t _i18n_help_104 cli.help.gist_exploitation_functions 'gist de funciones de explotación, netsolutions) sin red'
+  t _i18n_help_105 cli.help.cve_session_upload 'primitiva session.upload_progress de CVE-2026-109618/109619'
+  t _i18n_help_106 cli.help.masriyan_php2shell_investigation 'con el script de investigación Masriyan/php2shell'
+  t _i18n_help_107 cli.help.node2shell_cve_rce 'Node2Shell CVE-2026-111497: RCE por Brotli en Node.js'
+  t _i18n_help_108 cli.help.verification_bounded_attack '(<22.23.4/24.22.1/26.12.1); comprobación o ataque acotado'
+  t _i18n_help_109 cli.help.litellm_compromised_proxy 'LiteLLM 1.107.0: proxy comprometido (huella remota),'
+  t _i18n_help_110 cli.help.python_environment_clean 'entorno Python a fichero limpio o esta máquina (--sistema)'
+  t _i18n_help_111 cli.help.java4shell_cve_versions 'Java4Shell CVE-2026-114938: versiones JVM, CPU AVX-512,'
+  t _i18n_help_112 cli.help.intrinsic_base64_active 'intrínseca Base64, JVM activas e indicios en el proyecto;'
+  t _i18n_help_113 cli.help.local_audit_payload 'auditoría local sin payload que pueda provocar DoS/RCE'
+  t _i18n_help_114 cli.help.sshole_cve_password '*sshole CVE-2026-123158: bypass de contraseña en sshd'
+  t _i18n_help_115 cli.help.about_musl_alpine 'sobre musl/Alpine (contraseña de 257-1024 bytes en'
+  t _i18n_help_116 cli.help.accounts_password_local 'cuentas sin contraseña); local, remoto o explotación'
+  t _i18n_help_117 cli.help.third_party_mit '(third_party, MIT): passive=sonda inerte, --activo añade'
+  t _i18n_help_118 cli.help.filter_evasion_race 'evasión de filtros + carrera; --sink-scan busca LFI'
+  t _i18n_help_119 cli.help.static_analysis_php 'análisis estático de código PHP (reglas de sumideros con'
+  t _i18n_help_120 cli.help.network_input_inspired 'entrada de red, inspirado en Vulny/vuln-scan/Cobra):'
+  t _i18n_help_121 cli.help.rce_lfi_deserialization 'RCE, LFI, deserialización, XSS, SQLi; fichero:línea'
+  t _i18n_help_122 cli.help.fast_owasp_scan 'barrido OWASP rápido (~20 peticiones): cabeceras, cookies,'
+  t _i18n_help_123 cli.help.git_env_xss '.git/.env, XSS reflejado, SQLi por error, open redirect,'
+  t _i18n_help_124 cli.help.crlf_trace_sensitive 'CRLF, TRACE, datos sensibles y XXE (--xml-url)'
+  t _i18n_help_125 cli.help.rtl_sdr_dongle 'comprobación de dongle RTL-SDR y utilidades rtl-sdr'
+  t _i18n_help_126 cli.help.bounded_arp_poisoning 'envenenamiento ARP acotado (bettercap) en red propia o autorizada'
+  t _i18n_help_127 cli.help.bounded_password_attempts 'intentos acotados de contraseña SSH con sshpass'
+  t _i18n_help_128 cli.help.bounded_password_attempts_ftp 'intentos acotados de contraseña FTP con ftplib'
+  t _i18n_help_129 cli.help.search_exposed_credentials 'búsqueda de credenciales expuestas en ficheros (enmascarada)'
+  t _i18n_help_130 cli.help.static_inventory_imports 'inventario estático de imports y exports'
+  t _i18n_help_131 cli.help.launches_run_captura 'lanza run_captura_wifi.sh (captura dirigida; alias: captura)'
+  t _i18n_help_132 cli.help.casts_run_captura 'lanza run_captura_wifi_wps.sh (evidencia pasiva WPS)'
+  t _i18n_help_133 cli.help.casts_run_reaver 'lanza run_reaver_largo.sh (ataque WPS PIN prolongado)'
+  t _i18n_help_134 cli.help.launches_run_mascara 'lanza run_mascara_larga.sh (máscaras largas reanudables)'
+  t _i18n_help_135 cli.help.launches_generar_variantes 'lanza generar_variantes.py (listas derivadas de semillas)'
+  t _i18n_help_136 cli.help.launch_demo_controles 'lanza demo_controles.py (demostración con datos ficticios)'
+  t _i18n_help_137 cli.help.launch_kit_tests 'lanza los tests del kit (python3 -m unittest)'
+  t _i18n_help_138 cli.help.levels_range_default 'Niveles (--nivel): 1..5 o rango 1-3 (por defecto 1-3)'
+  t _i18n_help_139 cli.help.tested_immediate_common '1) probado inmediato          2) diccionarios comunes'
+  t _i18n_help_140 cli.help.big_lists_rules '3) listas grandes + reglas    4) listas masivas, combinaciones'
+  t _i18n_help_141 cli.help.masks_rainbow_tables '5) máscaras y rainbow tables'
+  t _i18n_help_142 cli.help.options Opciones:
+  t _i18n_help_143 cli.help.aliases_short_names 'alias de --tipo con nombres cortos:'
+  t _i18n_help_144 cli.help.wps_wps_scan 'wps, wps-scan, pmkid, deauth, monitor, ssh, ftp,'
+  t _i18n_help_145 cli.help.cred_web_login 'cred, web-login, web-basic, web-sqli,'
+  t _i18n_help_146 cli.help.zip_known_pdf 'zip-conocido, pdf-permisos, wasm, jvm (o el'
+  t _i18n_help_147 cli.help.full_long_name 'nombre largo completo)'
+  t _i18n_help_148 cli.help.shortcut_depending_mode 'atajo según el modo: segundos para pmkid y'
+  t _i18n_help_149 cli.help.wps_scan_bkcrack 'wps-scan; segundos bkcrack para zip-conocido;'
+  t _i18n_help_150 cli.help.minutes_offline_targets 'minutos (--max-min) en objetivos offline'
+  t _i18n_help_151 cli.help.offline_audits_omits 'en auditorías offline, omite los trabajos del plan'
+  t _i18n_help_152 cli.help.before_name_point 'anteriores a NOMBRE (el punto que imprime el auditor al'
+  t _i18n_help_153 cli.help.interrupt_ctrl_c 'interrumpir con Ctrl-C); el trabajo nombrado sí se ejecuta'
+  t _i18n_help_154 cli.help.main_engine_default 'motor principal (por defecto auto; alias: --tool)'
+  t _i18n_help_155 cli.help.n_auto_limit '--cpu N|auto                 limitar los motores a N núcleos de CPU con'
+  t _i18n_help_156 cli.help.taskset_default_auto 'taskset (por defecto auto = sin límite)'
+  t _i18n_help_157 cli.help.hashcat_load_level 'nivel de carga hashcat (-w; por defecto 4)'
+  t _i18n_help_158 cli.help.hashcat_mode_raw 'modo hashcat para hash crudo (ej. 0, 1000)'
+  t _i18n_help_159 cli.help.john_format_doubt 'formato john si hay duda (auto por defecto)'
+  t _i18n_help_160 cli.help.plan_motores_verificadores 'plan sin motores/verificadores ni archivos nuevos'
+  t _i18n_help_161 cli.help.adds_short_pin 'añade PIN cortos y variantes de listas propias'
+  t _i18n_help_162 cli.help.preserves_password_potfiles 'conserva contraseña, potfiles y logs locales'
+  t _i18n_help_163 cli.help.prints_password_found 'imprime la contraseña hallada (útil sin'
+  t _i18n_help_164 cli.help.menu_asks_both '--guardar-secretos; el menú pregunta por ambas)'
+  t _i18n_help_165 cli.help.prompt_accept_default 'no pregunta: acepta los valores por defecto'
+  t _i18n_help_166 cli.help.measure_speed_rough 'no mide la velocidad (estimaciones aproximadas)'
+  t _i18n_help_167 cli.help.skips_jobs_estimated 'omite trabajos estimados en más de N minutos'
+  t _i18n_help_168 cli.help.own_lists_replace 'listas propias que sustituyen a los niveles 1 y 2'
+  t _i18n_help_169 cli.help.wordlists '(«@todos» = todas las de wordlists/)'
+  t _i18n_help_170 cli.help.external_verifier_external 'verificador externo para formato externo'
+  t _i18n_help_171 cli.help.p_candidate_f '(%P=candidato, %F=fichero; argumentos independientes)'
+  t _i18n_help_172 cli.help.directory_rt_tables 'directorio con tablas .rt para rcrack'
+  t _i18n_help_173 cli.help.script_version 'versión del script'
+  t _i18n_help_174 cli.help.help_option 'esta ayuda'
+  t _i18n_help_175 cli.help.examples Ejemplos:
+  t _i18n_help_176 cli.help.environment_variables_optional 'Variables de entorno (opcional):'
+  t _i18n_help_177 cli.help.directory_wordlists_default 'directorio con las wordlists (por defecto ./wordlists)'
+  t _i18n_help_178 cli.help.certificate_attempts_limit 'tope de intentos en certificados (por defecto'
+  t _i18n_help_179 cli.help.limit_read_starting '100000; 0 = sin límite). Se lee al arrancar: para'
+  t _i18n_help_180 cli.help.change_relaunch_script 'cambiarlo hay que relanzar el script, no hay forma'
+  t _i18n_help_181 cli.help.modify_batch_progress 'de modificar una tanda en marcha.'
+  t _i18n_help_182 cli.help.parallel_verification_processes 'procesos de verificación en paralelo (por defecto nproc)'
+  t _i18n_help_183 cli.help.path_hashcat_binary 'ruta al binario de hashcat'
+  t _i18n_help_184 cli.help.path_john_binary 'ruta al binario de john'
+  t _i18n_help_185 cli.help.rules_directory_hashcat 'directorio de reglas hashcat'
+  t _i18n_help_186 cli.help.directory_rcrack_rtgen 'directorio con rcrack/rtgen'
+  t _i18n_help_187 cli.help.directory_rt_tables_help 'directorio con tablas .rt'
+  t _i18n_help_188 cli.help.results_directory_default 'directorio de resultados (por defecto ~/auditoria_logs)'
+  printf '%s\n\n%s\n\n%s\n  cert-crack  %s\n              %s\n              %s\n              %s\n              %s\n              %s\n  dni-utils   %s\n              %s\n              %s\n  osint       %s\n              %s\n              %s\n              %s\n              %s\n              %s\n              %s\n              %s\n              %s\n  archivo  %s\n  office   %s\n  wifi     %s\n  hash     %s\n  externo  %s\n  auto     %s\n  web-login     %s\n  web-basic     %s\n  web-sqli      %s\n  zip-conocido  %s\n  pdf-permisos  %s\n  wifi-wps-pin  %s\n  wifi-pmkid    %s\n  wifi-deauth   %s\n  wifi-wps-scan %s\n                %s\n                %s\n  wifi-monitor  %s\n                %s\n                %s\n                %s\n                %s\n                %s\n                %s\n  %s\n                %s\n                %s\n                %s\n                %s\n  %s\n                %s\n                %s\n                %s\n                %s\n  wifi-mac      %s\n                %s\n  live-scan     %s\n                %s\n  wifi-reset    %s\n                %s\n                %s\n  wifi-conectar %s\n                %s\n                %s\n                %s\n                %s\n  eventos       %s\n                %s\n                %s\n                %s\n                %s\n                %s\n  wifi-escanear %s\n                %s\n                %s\n  wifi-wpsplinter %s\n                %s\n                %s\n  wpsplinter-probar %s\n                %s\n                %s\n  firmware-yara  %s\n                %s\n                %s\n  wifi-wep      %s\n  wifi-wpa3     %s\n                %s\n  wifi-evil-twin %s\n                %s\n  wifi-evil-capture %s\n                %s\n                %s\n                %s\n  wifi-enterprise %s\n  wifi-krack    %s\n                %s\n  wps-pins      %s\n                %s\n  ble-recon     %s\n  php-audit     %s\n                %s\n                %s\n  php-checklist %s\n                %s\n  php-cve       %s\n                %s\n  node2shell    %s\n                %s\n  litellm-check %s\n                %s\n  java-audit   %s\n                %s\n                %s\n  sshole        %s\n                %s\n                %s\n                %s\n                %s\n  php-static    %s\n                %s\n                %s\n  web-owasp     %s\n                %s\n                %s\n  sdr-check     %s\n  mitm-arp      %s\n  ssh-brute     %s\n  ftp-brute     %s\n  cred-scan     %s\n  wasm          %s\n  captura-wifi  %s\n  captura-wps   %s\n  reaver-largo  %s\n  mascara-larga %s\n  variantes     %s\n  demo          %s\n  test          %s\n\n%s\n  %s\n  %s\n  %s\n\n%s\n  --modo NOMBRE                %s\n                               %s\n                               %s\n                               %s\n                               %s\n  --tiempo N                   %s\n                               %s\n                               %s\n  --desde-trabajo NOMBRE  %s\n              %s\n              %s\n  --motor auto|hashcat|john    %s\n  %s\n                               %s\n  --carga 1-4                  %s\n  --modo N                     %s\n  --formato NOMBRE             %s\n  --dry-run                    %s\n  --ampliar                    %s\n  --guardar-secretos           %s\n  --mostrar-secretos           %s\n                               %s\n  --yes                        %s\n  --sin-calibrar               %s\n  --max-min N                  %s\n  --wl A,B,...                 %s\n                               %s\n  --externo-cmd '"'"'CMD %%F %%P'"'"'    %s\n                               %s\n  --rainbow-dir DIR            %s\n  --version                    %s\n  --help                       %s\n\n%s\n  auditor_generico.sh /ruta/este.rar\n  auditor_generico.sh --nivel 1-5 --max-min 240 /ruta/documento.zip\n  auditor_generico.sh --tipo externo --externo-cmd '"'"'/ruta/verificador.sh %%P'"'"' fichero.xdf\n  auditor_generico.sh --tipo hash --modo 0 --nivel 5 hash_md5.txt\n  auditor_generico.sh --tipo web-login --url https://ejemplo.invalid/wp-login.php --usuario demo --dry-run\n  auditor_generico.sh --modo pmkid --interfaz wlan0 --bssid 02:11:22:33:44:55 --canal 6 --tiempo 600 --dry-run\n  auditor_generico.sh --modo ssh --host 192.168.1.50 --usuario ana --limite-intentos 200\n  auditor_generico.sh --tipo zip-conocido ejemplos/extras/zipcrypto_demo.zip --entrada texto_conocido.txt --plano ejemplos/extras/texto_conocido.txt\n\n%s\n  AUDITOR_WORDLISTS        %s\n  AUDITOR_CERT_MAX         %s\n                           %s\n                           %s\n                           %s\n  AUDITOR_CERT_PAR         %s\n  AUDITOR_HASHCAT          %s\n  AUDITOR_JOHN             %s\n  AUDITOR_RULES            %s\n  AUDITOR_RAINBOW          %s\n  AUDITOR_RAINBOW_TABLES   %s\n  AUDITORIA_DIR            %s\n' "$_i18n_help_0" "$_i18n_help_1" "$_i18n_help_2" "$_i18n_help_3" "$_i18n_help_4" "$_i18n_help_5" "$_i18n_help_6" "$_i18n_help_7" "$_i18n_help_8" "$_i18n_help_9" "$_i18n_help_10" "$_i18n_help_11" "$_i18n_help_12" "$_i18n_help_13" "$_i18n_help_14" "$_i18n_help_15" "$_i18n_help_16" "$_i18n_help_17" "$_i18n_help_18" "$_i18n_help_19" "$_i18n_help_20" "$_i18n_help_21" "$_i18n_help_22" "$_i18n_help_23" "$_i18n_help_24" "$_i18n_help_25" "$_i18n_help_26" "$_i18n_help_27" "$_i18n_help_28" "$_i18n_help_29" "$_i18n_help_30" "$_i18n_help_31" "$_i18n_help_32" "$_i18n_help_33" "$_i18n_help_34" "$_i18n_help_35" "$_i18n_help_36" "$_i18n_help_37" "$_i18n_help_38" "$_i18n_help_39" "$_i18n_help_40" "$_i18n_help_41" "$_i18n_help_42" "$_i18n_help_43" "$_i18n_help_44" "$_i18n_help_45" "$_i18n_help_46" "$_i18n_help_47" "$_i18n_help_48" "$_i18n_help_49" "$_i18n_help_50" "$_i18n_help_51" "$_i18n_help_52" "$_i18n_help_53" "$_i18n_help_54" "$_i18n_help_55" "$_i18n_help_56" "$_i18n_help_57" "$_i18n_help_58" "$_i18n_help_59" "$_i18n_help_60" "$_i18n_help_61" "$_i18n_help_62" "$_i18n_help_63" "$_i18n_help_64" "$_i18n_help_65" "$_i18n_help_66" "$_i18n_help_67" "$_i18n_help_68" "$_i18n_help_69" "$_i18n_help_70" "$_i18n_help_71" "$_i18n_help_72" "$_i18n_help_73" "$_i18n_help_74" "$_i18n_help_75" "$_i18n_help_76" "$_i18n_help_77" "$_i18n_help_78" "$_i18n_help_79" "$_i18n_help_80" "$_i18n_help_81" "$_i18n_help_82" "$_i18n_help_83" "$_i18n_help_84" "$_i18n_help_85" "$_i18n_help_86" "$_i18n_help_87" "$_i18n_help_88" "$_i18n_help_89" "$_i18n_help_90" "$_i18n_help_91" "$_i18n_help_92" "$_i18n_help_93" "$_i18n_help_94" "$_i18n_help_95" "$_i18n_help_96" "$_i18n_help_97" "$_i18n_help_98" "$_i18n_help_99" "$_i18n_help_100" "$_i18n_help_101" "$_i18n_help_102" "$_i18n_help_103" "$_i18n_help_104" "$_i18n_help_105" "$_i18n_help_106" "$_i18n_help_107" "$_i18n_help_108" "$_i18n_help_109" "$_i18n_help_110" "$_i18n_help_111" "$_i18n_help_112" "$_i18n_help_113" "$_i18n_help_114" "$_i18n_help_115" "$_i18n_help_116" "$_i18n_help_117" "$_i18n_help_118" "$_i18n_help_119" "$_i18n_help_120" "$_i18n_help_121" "$_i18n_help_122" "$_i18n_help_123" "$_i18n_help_124" "$_i18n_help_125" "$_i18n_help_126" "$_i18n_help_127" "$_i18n_help_128" "$_i18n_help_129" "$_i18n_help_130" "$_i18n_help_131" "$_i18n_help_132" "$_i18n_help_133" "$_i18n_help_134" "$_i18n_help_135" "$_i18n_help_136" "$_i18n_help_137" "$_i18n_help_138" "$_i18n_help_139" "$_i18n_help_140" "$_i18n_help_141" "$_i18n_help_142" "$_i18n_help_143" "$_i18n_help_144" "$_i18n_help_145" "$_i18n_help_146" "$_i18n_help_147" "$_i18n_help_148" "$_i18n_help_149" "$_i18n_help_150" "$_i18n_help_151" "$_i18n_help_152" "$_i18n_help_153" "$_i18n_help_154" "$_i18n_help_155" "$_i18n_help_156" "$_i18n_help_157" "$_i18n_help_158" "$_i18n_help_159" "$_i18n_help_160" "$_i18n_help_161" "$_i18n_help_162" "$_i18n_help_163" "$_i18n_help_164" "$_i18n_help_165" "$_i18n_help_166" "$_i18n_help_167" "$_i18n_help_168" "$_i18n_help_169" "$_i18n_help_170" "$_i18n_help_171" "$_i18n_help_172" "$_i18n_help_173" "$_i18n_help_174" "$_i18n_help_175" "$_i18n_help_176" "$_i18n_help_177" "$_i18n_help_178" "$_i18n_help_179" "$_i18n_help_180" "$_i18n_help_181" "$_i18n_help_182" "$_i18n_help_183" "$_i18n_help_184" "$_i18n_help_185" "$_i18n_help_186" "$_i18n_help_187" "$_i18n_help_188"
 }
 
 # --- UI (consola por defecto; whiptail/dialog/zenity/kdialog) --------------
@@ -580,12 +504,12 @@ ui_init(){
   case "$UI" in
     consola) return;;
     whiptail|dialog|zenity|kdialog);;
-    *) err "UI desconocida: $UI (válida: consola|whiptail|dialog|zenity|kdialog)"; exit 2;;
+    *) { local _i18n_text=; t _i18n_text ui.backend.unknown_ui_valid 'UI desconocida: {ui} (válida: consola|whiptail|dialog|zenity|kdialog)' ui "$UI"; err "$_i18n_text"; }; exit 2;;
   esac
   command -v "$UI" >/dev/null 2>&1 \
-    || { err "la UI «$UI» no está instalada (instálala o usa --ui consola)"; exit 2; }
+    || { { local _i18n_text=; t _i18n_text ui.backend.ui_installed_install 'la UI «{ui}» no está instalada (instálala o usa --ui consola)' ui "$UI"; err "$_i18n_text"; }; exit 2; }
   AUDITOR_UI_BUF=$(mktemp "${TMPDIR:-/tmp}/auditor-ui.XXXXXX") \
-    || { err "no se puede crear el búfer de menús"; exit 2; }
+    || { { local _i18n_text=; t _i18n_text ui.backend.cannot_create_menu 'no se puede crear el búfer de menús'; err "$_i18n_text"; }; exit 2; }
   trap ui_buf_cleanup EXIT
   exec > >(tee -a "$AUDITOR_UI_BUF")
   # muchos prompts (plan/prueba, paso, escaneo) imprimen su bloque por
@@ -595,6 +519,7 @@ ui_init(){
 }
 
 ui_preguntar(){
+  local _i18n_gui_title= _i18n_gui_column= _i18n_gui_back=; t _i18n_gui_title ui.dialog.network_audit 'Auditoría de red'; t _i18n_gui_column menu.tarjeta_wifi.option 'Opción'; t _i18n_gui_back menu.tarjeta_wifi.return Volver
   local prompt=$1 def=${2:-} r pos=0 items="" tries=0 tag txt
   local posf="${AUDITOR_UI_BUF}.pos"
   if [ -n "$AUDITOR_UI_BUF" ]; then
@@ -632,15 +557,15 @@ ui_preguntar(){
     done <<< "$items"
     case "$UI" in
       whiptail|dialog)
-        r=$("$UI" --title "Auditoría de red" --menu "$prompt" 0 0 12 \
+        r=$("$UI" --title "$_i18n_gui_title" --menu "$prompt" 0 0 12 \
             "${it[@]}" 3>&1 1>&2 2>&3) || { printf '0'; return 0; };;
       zenity)
-        r=$(zenity --title "Auditoría de red" --text "$prompt" --list \
-            --column "Opción" --hide-header --cancel-text "Volver" \
+        r=$(zenity --title "$_i18n_gui_title" --text "$prompt" --list \
+            --column "$_i18n_gui_column" --hide-header --cancel-text "$_i18n_gui_back" \
             "${it[@]}") || { printf '0'; return 0; }
         r=${r%%)*};;
       kdialog)
-        r=$(kdialog --title "Auditoría de red" --menu "$prompt" \
+        r=$(kdialog --title "$_i18n_gui_title" --menu "$prompt" \
             "${it[@]}") || { printf '0'; return 0; };;
     esac
     printf '%s' "$r"
@@ -648,40 +573,42 @@ ui_preguntar(){
   fi
   case "$UI" in
     whiptail|dialog)
-      r=$("$UI" --title "Auditoría de red" --inputbox "$prompt" 10 70 "$def" \
+      r=$("$UI" --title "$_i18n_gui_title" --inputbox "$prompt" 10 70 "$def" \
           3>&1 1>&2 2>&3) || { printf '%s' "$def"; return 141; };;
     zenity)
-      r=$(zenity --title "Auditoría de red" --text "$prompt" --entry \
+      r=$(zenity --title "$_i18n_gui_title" --text "$prompt" --entry \
           --entry-text "$def") || { printf '%s' "$def"; return 141; };;
     kdialog)
-      r=$(kdialog --title "Auditoría de red" --inputbox "$prompt" "$def") \
+      r=$(kdialog --title "$_i18n_gui_title" --inputbox "$prompt" "$def") \
           || { printf '%s' "$def"; return 141; };;
   esac
   printf '%s' "${r:-$def}"
 }
 
 ui_preguntar_password(){
+  local _i18n_gui_title=; t _i18n_gui_title ui.dialog.network_audit 'Auditoría de red'
   # caja de contraseña (nunca eco); 141 al cancelar, como preguntar()
   local r
   case "$UI" in
     whiptail|dialog)
-      r=$("$UI" --title "Auditoría de red" --passwordbox "$1" 10 70 \
+      r=$("$UI" --title "$_i18n_gui_title" --passwordbox "$1" 10 70 \
           3>&1 1>&2 2>&3) || { printf ''; return 141; };;
     zenity)
-      r=$(zenity --title "Auditoría de red" --text "$1" --entry --hide-text) \
+      r=$(zenity --title "$_i18n_gui_title" --text "$1" --entry --hide-text) \
           || { printf ''; return 141; };;
     kdialog)
-      r=$(kdialog --title "Auditoría de red" --password "$1") \
+      r=$(kdialog --title "$_i18n_gui_title" --password "$1") \
           || { printf ''; return 141; };;
   esac
   printf '%s' "$r"
 }
 
 ui_confirmar(){
+  local _i18n_gui_title=; t _i18n_gui_title ui.dialog.network_audit 'Auditoría de red'
   case "$UI" in
-    whiptail|dialog) "$UI" --title "Auditoría de red" --yesno "$1" 10 70;;
-    zenity) zenity --title "Auditoría de red" --question --text "$1";;
-    kdialog) kdialog --title "Auditoría de red" --yesno "$1";;
+    whiptail|dialog) "$UI" --title "$_i18n_gui_title" --yesno "$1" 10 70;;
+    zenity) zenity --title "$_i18n_gui_title" --question --text "$1";;
+    kdialog) kdialog --title "$_i18n_gui_title" --yesno "$1";;
   esac
 }
 
@@ -716,12 +643,12 @@ navegar_capturas(){
     find "$dir" -type f \( -iname '*.cap' -o -iname '*.pcap' -o -iname '*.pcapng' \
       -o -iname '*.ivs' -o -iname '*.hccapx' -o -iname '*.22000' -o -iname '*.wpacc' \) \
       -printf '%T@\t%p\n' 2>/dev/null | sort -rn | cut -f2- | head -40)
-  if [ "${#ficheros[@]}" -eq 0 ]; then err "no hay capturas bajo $dir"; return 1; fi
-  printf 'Capturas en %s (más recientes primero):\n' "$dir" >&2
+  if [ "${#ficheros[@]}" -eq 0 ]; then { local _i18n_text=; t _i18n_text bash.navegar_capturas.captures_under 'no hay capturas bajo {dir}' dir "$dir"; err "$_i18n_text"; }; return 1; fi
+  { local _i18n_text_a= _i18n_field_value=; printf -v _i18n_field_value %s "$dir"; t _i18n_text_a bash.navegar_capturas.captures_most_recent 'Capturas en {value} (más recientes primero):' value "$_i18n_field_value"; printf '%s\n' "$_i18n_text_a"; } >&2
   for f in "${ficheros[@]}"; do printf '  %d) %s\n' "$i" "$f" >&2; i=$((i+1)); done
-  sel=$(preguntar 'Número de captura' 1) || return 141
+  sel=$({ local _i18n_text=; t _i18n_text bash.navegar_capturas.capture_number 'Número de captura'; preguntar "$_i18n_text" 1; }) || return 141
   if ! [[ "$sel" =~ ^[0-9]+$ ]] || [ "$sel" -lt 1 ] || [ "$sel" -gt "$i" ]; then
-    err "número fuera de rango"; return 2
+    { local _i18n_text=; t _i18n_text bash.navegar_capturas.number_out_range 'número fuera de rango'; err "$_i18n_text"; }; return 2
   fi
   printf '%s' "${ficheros[$((sel-1))]}"
 }
@@ -730,13 +657,13 @@ preguntar_ruta(){
   # como preguntar(), pero responder «navegar» lista las capturas del
   # directorio del kit (~/capturas_wifi por defecto) y deja elegir una
   local r dir inicio=$HOME
-  r=$(preguntar "$1 (ruta, o «navegar»)" "${2:-}") || return 141
+  r=$({ local _i18n_text=; t _i18n_text bash.preguntar_ruta.route_navigate '{value} (ruta, o «navegar»)' value "$1"; preguntar "$_i18n_text" "${2:-}"; }) || return 141
   case "$r" in
     navegar|"navegar capturas"|Navegar)
       if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
         inicio=$(getent passwd "$SUDO_USER" | cut -d: -f6)
       fi
-      dir=$(preguntar 'Directorio a navegar' "$inicio/capturas_wifi")
+      dir=$({ local _i18n_text=; t _i18n_text bash.preguntar_ruta.directory_navigate 'Directorio a navegar'; preguntar "$_i18n_text" "$inicio/capturas_wifi"; })
       dir=$(ruta_guiada "$dir")
       navegar_capturas "$dir";;
     *) printf '%s' "$r";;
@@ -751,7 +678,7 @@ ruta_guiada(){
       if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
         inicio=$(getent passwd "$SUDO_USER" | cut -d: -f6)
       fi
-      [ -n "$inicio" ] || { err "no se pudo localizar el directorio del usuario"; return 2; }
+      [ -n "$inicio" ] || { { local _i18n_text=; t _i18n_text bash.ruta_guiada.could_locate_user 'no se pudo localizar el directorio del usuario'; err "$_i18n_text"; }; return 2; }
       printf '%s/%s' "${inicio%/}" "${ruta#\~/}";;
     *) printf '%s' "$ruta";;
   esac
@@ -761,7 +688,11 @@ confirmar(){
   if [ "$SI" -eq 1 ]; then return 0; fi
   if [ -e "$(sesion_condenada_file)" ]; then return 1; fi
   if [ "$UI" != consola ]; then ui_confirmar "$1"; return; fi
-  local r
+  local r=
+  if [ "$IDIOMA" = en ]; then
+    read -r -p "$1 [y/N]: " r || r=""
+    case "$r" in y|Y|yes|YES|Yes) return 0;; *) return 1;; esac
+  fi
   read -r -p "$1 [s/N]: " r || r=""
   case "$r" in s|S|si|SI|Si|sí|Sí) return 0;; *) return 1;; esac
 }
@@ -883,14 +814,14 @@ conv(){
   local out="$DIR/hash.raw"
   "$@" >"$out" 2>"$DIR/conversion.err"
   if ! grep -qE '[$:]' "$out"; then
-    err "el conversor no produjo un hash válido"
+    { local _i18n_text=; t _i18n_text bash.conv.converter_did_produce 'el conversor no produjo un hash válido'; err "$_i18n_text"; }
     [ -s "$DIR/conversion.err" ] && sed -n '1,6p' "$DIR/conversion.err" >&2
     return 1
   fi
   awk 'index($0,"$") && substr($0,1,1)!="$" {sub(/^[^$]*/,"")} /[$:]/ {print}' "$out" >"$DIR/hash.hc"
   grep -E '[$:]' "$out" >"$DIR/hash.john"
   if [ ! -s "$DIR/hash.hc" ] || [ ! -s "$DIR/hash.john" ]; then
-    err "conversión vacía tras limpiar etiquetas"
+    { local _i18n_text=; t _i18n_text bash.conv.empty_conversion_after 'conversión vacía tras limpiar etiquetas'; err "$_i18n_text"; }
     return 1
   fi
   HASHHC="$DIR/hash.hc"
@@ -909,7 +840,7 @@ convertir(){
       if perl -MCompress::Raw::Lzma -e1 2>/dev/null; then
         conv perl "$(john_tool 7z2john.pl)" "$RUTA"
       else
-        PISTAS[7z]="falta libcompress-raw-lzma-perl (sudo apt-get install -y libcompress-raw-lzma-perl)"
+        { local _i18n_text=; t _i18n_text bash.convertir.libcompress_raw_lzma 'falta libcompress-raw-lzma-perl (sudo apt-get install -y libcompress-raw-lzma-perl)'; PISTAS[7z]="$_i18n_text"; }
         return 1
       fi;;
     pdf)
@@ -923,7 +854,7 @@ convertir(){
       if python3 -c 'import olefile' 2>/dev/null; then
         conv python3 "$(john_tool office2john.py)" "$RUTA"
       else
-        PISTAS[office]="falta olefile (sudo apt-get install -y python3-olefile)"
+        { local _i18n_text=; t _i18n_text bash.convertir.olefile_missing_sudo 'falta olefile (sudo apt-get install -y python3-olefile)'; PISTAS[office]="$_i18n_text"; }
         return 1
       fi;;
     wifi_cap)
@@ -935,7 +866,7 @@ convertir(){
           return 0
         fi
       fi
-      PISTAS[wifi]="sin hcxtools: sólo se puede atacar con john (lento). sudo apt-get install -y aircrack-ng hcxtools"
+      { local _i18n_text=; t _i18n_text bash.convertir.hcxtools_attack_john 'sin hcxtools: sólo se puede atacar con john (lento). sudo apt-get install -y aircrack-ng hcxtools'; PISTAS[wifi]="$_i18n_text"; }
       conv "$(john_tool wpapcap2john)" "$RUTA";;
     wifi22000) return 0;;
     wifi_hccapx)
@@ -943,12 +874,12 @@ convertir(){
       if [ -x "$(john_tool hccap2john)" ]; then
         conv "$(john_tool hccap2john)" "$RUTA" && FMT=wifi_john && return 0
       fi
-      PISTAS[wifi]="para .hccapx sin john: conviértelo con hcxpcapngtool desde el .cap original"
+      { local _i18n_text=; t _i18n_text bash.convertir.hccapx_john_convert 'para .hccapx sin john: conviértelo con hcxpcapngtool desde el .cap original'; PISTAS[wifi]="$_i18n_text"; }
       return 1;;
     wifi16800) return 0;;
     externo) return 0;;
     *)
-      err "tipo no soportado: $FMT"
+      { local _i18n_text=; t _i18n_text bash.convertir.unsupported_type 'tipo no soportado: {fmt}' fmt "$FMT"; err "$_i18n_text"; }
       return 1;;
   esac
 }
@@ -975,7 +906,7 @@ elegir_modo(){
     wifi16800) MODO=16800; return 0;;
   esac
   if [ "$FMT" = raw ]; then
-    err "hash hexadecimal ambiguo: indica --modo (por ejemplo, 0=MD5, 100=SHA1, 1000=NTLM)"
+    { local _i18n_text=; t _i18n_text bash.elegir_modo.hash_ambiguous_hexadecimal 'hash hexadecimal ambiguo: indica --modo (por ejemplo, 0=MD5, 100=SHA1, 1000=NTLM)'; err "$_i18n_text"; }
     return 1
   fi
   local cands n m
@@ -992,7 +923,7 @@ elegir_modo(){
 
 elegir_motor(){
   if [ "$FMT" = externo ]; then
-    if [ -z "$EXT_CMD" ]; then err "tipo externo: falta --externo-cmd 'CMD %P'"; return 1; fi
+    if [ -z "$EXT_CMD" ]; then { local _i18n_text=; t _i18n_text bash.elegir_motor.external_type_missing 'tipo externo: falta --externo-cmd '"'"'CMD %P'"'"''; err "$_i18n_text"; }; return 1; fi
     MOTOR=externo
     return 0
   fi
@@ -1002,7 +933,7 @@ elegir_motor(){
     # sin --motor explícito y en terminal: dejar elegir (GPU = hashcat HIP,
     # CPU = john; en esta máquina el john del kit es build OMP sin OpenCL)
     local em
-    em=$(preguntar 'Motor: 1) GPU (hashcat) 2) CPU (john) 3) auto (GPU con repliegue a CPU)' 3) || em=3
+    em=$({ local _i18n_text=; t _i18n_text bash.elegir_motor.engine_gpu_hashcat 'Motor: 1) GPU (hashcat) 2) CPU (john) 3) auto (GPU con repliegue a CPU)'; preguntar "$_i18n_text" 3; }) || em=3
     case "$em" in
       1) MOTOR_ARG=hashcat;;
       2) MOTOR_ARG=john;;
@@ -1014,23 +945,23 @@ elegir_motor(){
     *) MOTOR=hashcat;;
   esac
   if [ "$MOTOR" = hashcat ] && [ ! -x "$HC" ]; then
-    aviso "hashcat no encontrado en $HC"
+    { local _i18n_text=; t _i18n_text bash.elegir_motor.hashcat_found 'hashcat no encontrado en {hc}' hc "$HC"; aviso "$_i18n_text"; }
     MOTOR=john
   fi
   if [ "$MOTOR" = hashcat ]; then
     if [ -z "$MODO" ]; then
       if ! elegir_modo; then
         [ "$FMT" = raw ] && return 1
-        aviso "hashcat no reconoce este hash; se usará john"
+        { local _i18n_text=; t _i18n_text bash.elegir_motor.hashcat_recognize_hash 'hashcat no reconoce este hash; se usará john'; aviso "$_i18n_text"; }
         MOTOR=john
       fi
     fi
   fi
   if [ "$MOTOR" = john ]; then
-    if [ ! -x "$JOHN" ]; then err "john no encontrado en $JOHN"; return 1; fi
+    if [ ! -x "$JOHN" ]; then { local _i18n_text=; t _i18n_text bash.elegir_motor.john_found 'john no encontrado en {john}' john "$JOHN"; err "$_i18n_text"; }; return 1; fi
     case "$FMT" in
       wifi22000|wifi16800)
-        err "john no lee ese formato de wifi ($FMT); usa --motor hashcat"
+        { local _i18n_text=; t _i18n_text bash.elegir_motor.john_read_format 'john no lee ese formato de wifi ({fmt}); usa --motor hashcat' fmt "$FMT"; err "$_i18n_text"; }
         return 1;;
     esac
     if [ -z "$MODO" ] && [ -n "$MODO_ARG" ]; then MODO=$MODO_ARG; fi
@@ -1100,12 +1031,12 @@ preparar_externo(){
   EXT_ARGV=()
   mapfile -d '' -t EXT_ARGV < <(python3 -c 'import shlex,sys; a=shlex.split(sys.argv[1]); sys.exit(2) if a.count("%P") != 1 or not a else sys.stdout.buffer.write(b"\0".join(x.encode() for x in a)+b"\0")' "$EXT_CMD")
   if [ ${#EXT_ARGV[@]} -eq 0 ]; then
-    err "--externo-cmd requiere una orden válida con %P como argumento independiente"
+    { local _i18n_text=; t _i18n_text bash.preparar_externo.requires_valid_command '--externo-cmd requiere una orden válida con %P como argumento independiente'; err "$_i18n_text"; }
     return 1
   fi
   local n=0 a
   for a in "${EXT_ARGV[@]}"; do [ "$a" = '%P' ] && n=$((n+1)); done
-  [ "$n" -eq 1 ] || { err "--externo-cmd requiere un único %P"; return 1; }
+  [ "$n" -eq 1 ] || { { local _i18n_text=; t _i18n_text bash.preparar_externo.requires_single_p '--externo-cmd requiere un único %P'; err "$_i18n_text"; }; return 1; }
 }
 
 ejecutar_externo(){
@@ -1224,11 +1155,11 @@ preparar_variantes(){
     [ -n "$personalizada" ] && semillas=("$personalizada")
   fi
   if [ ${#semillas[@]} -eq 0 ]; then
-    aviso "--ampliar: usa --wl o wordlists/custom.txt para las variantes; sólo se añadirán máscaras"
+    { local _i18n_text=; t _i18n_text bash.preparar_variantes.wordlists_custom_txt '--ampliar: usa --wl o wordlists/custom.txt para las variantes; sólo se añadirán máscaras'; aviso "$_i18n_text"; }
     return 0
   fi
   python3 "$SCRIPT_DIR/generar_variantes.py" --salida "$DIR" "${semillas[@]}" >/dev/null || {
-    err "no se pudieron preparar las variantes"
+    { local _i18n_text=; t _i18n_text bash.preparar_variantes.variants_could_prepared 'no se pudieron preparar las variantes'; err "$_i18n_text"; }
     return 1
   }
 }
@@ -1312,15 +1243,15 @@ planificar(){
 imprimir_pistas(){
   local k
   [ ${#PISTAS[@]} -eq 0 ] && return 0
-  printf '\nHerramientas opcionales que faltan:\n'
+  { local _i18n_text_a=; t _i18n_text_a bash.imprimir_pistas.optional_tools_missing 'Herramientas opcionales que faltan:'; printf '\n%s\n' "$_i18n_text_a"; }
   for k in "${!PISTAS[@]}"; do printf '  - %s\n' "${PISTAS[$k]}"; done
   printf '\n'
 }
 
 mostrar_plan(){
   local i=1 idx=0 total=0 t nom mot cand visible
-  printf '\nPlan de ataque (motor: %s%s) — nivel %s\n' "$MOTOR" "${MODO:+, modo $MODO}" "$NIVEL"
-  printf '%-3s %-42s %-8s %14s %10s\n' '#' 'trabajo' 'motor' 'candidatos' 'tiempo'
+  { local _i18n_text_a= _i18n_field_value= _i18n_field_detail= _i18n_field_context=; printf -v _i18n_field_value %s "$MOTOR"; printf -v _i18n_field_detail %s "${MODO:+, modo $MODO}"; printf -v _i18n_field_context %s "$NIVEL"; t _i18n_text_a bash.mostrar_plan.attack_plan_engine 'Plan de ataque (motor: {value}{detail}) — nivel {context}' value "$_i18n_field_value" detail "$_i18n_field_detail" context "$_i18n_field_context"; printf '\n%s\n' "$_i18n_text_a"; }
+  { local _i18n_column_job= _i18n_column_engine= _i18n_column_candidates= _i18n_column_time=; t _i18n_column_job bash.mostrar_plan.job trabajo; t _i18n_column_engine bash.mostrar_plan.engine motor; t _i18n_column_candidates bash.mostrar_plan.candidates candidatos; t _i18n_column_time bash.mostrar_plan.time tiempo; printf '%-3s %-42s %-8s %14s %10s\n' '#' "$_i18n_column_job" "$_i18n_column_engine" "$_i18n_column_candidates" "$_i18n_column_time"; }
   printf '%s\n' '-----------------------------------------------------------------------'
   for job in "${JOBS[@]}"; do
     if [ "${JOB_SKIP[$idx]:-0}" -eq 1 ]; then idx=$((idx+1)); continue; fi
@@ -1337,25 +1268,25 @@ mostrar_plan(){
     idx=$((idx+1))
   done
   printf '%s\n' '-----------------------------------------------------------------------'
-  printf 'Total estimado: %s' "$(fmt_tiempo "$total")"
-  [ "$i" -eq 1 ] && printf ' (sin trabajos)'
+  { local _i18n_text_a= _i18n_field_value=; printf -v _i18n_field_value %s "$(fmt_tiempo "$total")"; t _i18n_text_a bash.mostrar_plan.estimated_total 'Total estimado: {value}' value "$_i18n_field_value"; printf %s "$_i18n_text_a"; }
+  [ "$i" -eq 1 ] && { local _i18n_text_a=; t _i18n_text_a bash.mostrar_plan.jobs '(sin trabajos)'; printf ' %s' "$_i18n_text_a"; }
   printf '\n'
-  printf 'Estimación orientativa; los trabajos con tiempo ? no entran en el total.\n'
+  { local _i18n_text_a=; t _i18n_text_a bash.mostrar_plan.indicative_estimate_jobs 'Estimación orientativa; los trabajos con tiempo ? no entran en el total.'; printf '%s\n' "$_i18n_text_a"; }
   if [ "$MOTOR" = hashcat ]; then
     if [ "$MEDIDA" -eq 1 ]; then
-      printf 'Velocidad medida: %s H/s\n' "$TASA_HC"
+      { local _i18n_text_a= _i18n_field_value=; printf -v _i18n_field_value %s "$TASA_HC"; t _i18n_text_a bash.mostrar_plan.measured_speed_h 'Velocidad medida: {value} H/s' value "$_i18n_field_value"; printf '%s\n' "$_i18n_text_a"; }
     else
-      printf 'Velocidad aproximada: %s H/s (medición omitida o fallida)\n' "$TASA_HC"
+      { local _i18n_text_a= _i18n_field_value=; printf -v _i18n_field_value %s "$TASA_HC"; t _i18n_text_a bash.mostrar_plan.approximate_speed_h 'Velocidad aproximada: {value} H/s (medición omitida o fallida)' value "$_i18n_field_value"; printf '%s\n' "$_i18n_text_a"; }
     fi
   fi
   if [ "$MOTOR" = john ]; then
     if [ "$MEDIDA" -eq 1 ]; then
-      printf 'Velocidad medida (john): %s H/s\n' "$TASA_JOHN"
+      { local _i18n_text_a= _i18n_field_value=; printf -v _i18n_field_value %s "$TASA_JOHN"; t _i18n_text_a bash.mostrar_plan.measured_speed_john 'Velocidad medida (john): {value} H/s' value "$_i18n_field_value"; printf '%s\n' "$_i18n_text_a"; }
     else
-      printf 'Velocidad aproximada (john): %s H/s\n' "$TASA_JOHN"
+      { local _i18n_text_a= _i18n_field_value=; printf -v _i18n_field_value %s "$TASA_JOHN"; t _i18n_text_a bash.mostrar_plan.approximate_speed_john 'Velocidad aproximada (john): {value} H/s' value "$_i18n_field_value"; printf '%s\n' "$_i18n_text_a"; }
     fi
   fi
-  [ "$DRY" -eq 1 ] && printf '(dry-run: no se ejecuta nada)\n'
+  [ "$DRY" -eq 1 ] && { local _i18n_text_a=; t _i18n_text_a bash.mostrar_plan.dry_run_nothing '(dry-run: no se ejecuta nada)'; printf '%s\n' "$_i18n_text_a"; }
   imprimir_pistas
   printf '\n'
 }
@@ -1461,7 +1392,7 @@ ejecutar(){
     if extraer_pass; then FASE=$nom; return 0; fi
     if [ "$INT" -eq 1 ]; then
       FASE_INTERRUMPIDA=$nom
-      aviso "interrumpido por el usuario"
+      { local _i18n_text=; t _i18n_text bash.ejecutar.interrupted_user 'interrumpido por el usuario'; aviso "$_i18n_text"; }
       break
     fi
     i=$((i+1))
@@ -1475,7 +1406,10 @@ verificar(){
   case "$FMT" in
     rar|zip|7z)
       if 7z t -p"$p" -y "$RUTA" >/dev/null 2>&1; then
-        7z l -p"$p" -y "$RUTA" 2>/dev/null | awk '/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] / && $0 !~ /[0-9] files$/{c++} END{printf "    contenido verificado: %d ficheros\n", c+0}'
+        local _i18n_count= _i18n_contents=
+        _i18n_count=$(7z l -p"$p" -y "$RUTA" 2>/dev/null | awk '/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] / && $0 !~ /[0-9] files$/{c++} END{printf "%d", c+0}')
+        t _i18n_contents cli.result.verified_contents 'contenido verificado: {count} ficheros' count "$_i18n_count"
+        printf '    %s\n' "$_i18n_contents"
         return 0
       fi
       return 1;;
@@ -1545,39 +1479,39 @@ resumen_final(){
   pass=$(cat "$PASSFILE")
   if [ -n "$pass" ]; then
     if [ "$GUARDAR_SECRETOS" -eq 1 ] || [ "$MOSTRAR_SECRETOS" -eq 1 ]; then
-      ok "CANDIDATO ENCONTRADO: $pass"
+      { local _i18n_text=; t _i18n_text bash.resumen_final.candidate_found 'CANDIDATO ENCONTRADO'; ok "$_i18n_text: $pass"; }
     else
-      ok "CANDIDATO ENCONTRADO (oculto; usa --mostrar-secretos o --guardar-secretos; el menú lo pregunta)"
+      { local _i18n_text=; t _i18n_text bash.resumen_final.candidate_found_hidden 'CANDIDATO ENCONTRADO (oculto; usa --mostrar-secretos o --guardar-secretos; el menú lo pregunta)'; ok "$_i18n_text"; }
     fi
     fase_publica=${FASE%%_*}
     case "$FASE" in n1_extra_*|n2_extra_*) fase_publica=$FASE;; esac
-    printf '    fase: %s · motor: %s\n' "$fase_publica" "$MOTOR"
+    { local _i18n_text_a= _i18n_text_b= _i18n_field_value= _i18n_field_detail=; printf -v _i18n_field_value %s "$fase_publica"; printf -v _i18n_field_detail %s "$MOTOR"; t _i18n_text_a bash.resumen_final.phase 'fase: {value}' value "$_i18n_field_value"; t _i18n_text_b bash.resumen_final.engine 'motor: {detail}' detail "$_i18n_field_detail"; printf '    %s · %s\n' "$_i18n_text_a" "$_i18n_text_b"; }
     verificar "$pass"
     rc=$?
     case $rc in
-      0) ver="ok"; ver_txt="verificación externa correcta";;
-      1) ver="rechazado"; ver_txt="la verificación externa RECHAZA el candidato";;
-      *) ver="motor"; ver_txt="coincidencia según el motor; sin verificación independiente";;
+      0) ver="ok"; { local _i18n_text=; t _i18n_text bash.resumen_final.correct_external_verification 'verificación externa correcta'; ver_txt="$_i18n_text"; };;
+      1) ver="rechazado"; { local _i18n_text=; t _i18n_text bash.resumen_final.external_verification_rejects 'la verificación externa RECHAZA el candidato'; ver_txt="$_i18n_text"; };;
+      *) ver="motor"; { local _i18n_text=; t _i18n_text bash.resumen_final.match_depending_engine 'coincidencia según el motor; sin verificación independiente'; ver_txt="$_i18n_text"; };;
     esac
     printf '    %s\n' "$ver_txt"
     guardar_resultado "$pass" "$ver"
-    printf '    trabajo: %s\n' "$DIR"
+    { local _i18n_text_a= _i18n_field_value=; printf -v _i18n_field_value %s "$DIR"; t _i18n_text_a bash.resumen_final.job 'trabajo: {value}' value "$_i18n_field_value"; printf '    %s\n' "$_i18n_text_a"; }
     [ "$rc" -eq 1 ] && return 2
     return 0
   fi
-  err "no se encontró la contraseña con los niveles $NIVEL"
-  printf '    trabajos ejecutados: %d\n' "${#JOBS[@]}"
-  printf '    logs: %s\n' "$DIR"
-  printf '    sugiere: --nivel 4-5, --max-min 0, o instalar herramientas opcionales\n'
+  { local _i18n_text=; t _i18n_text bash.resumen_final.password_found_levels 'no se encontró la contraseña con los niveles {nivel}' nivel "$NIVEL"; err "$_i18n_text"; }
+  { local _i18n_text_a= _i18n_field_value=; printf -v _i18n_field_value %d "${#JOBS[@]}"; t _i18n_text_a bash.resumen_final.executed_jobs 'trabajos ejecutados: {value}' value "$_i18n_field_value"; printf '    %s\n' "$_i18n_text_a"; }
+  { local _i18n_text_a= _i18n_field_value=; printf -v _i18n_field_value %s "$DIR"; t _i18n_text_a bash.resumen_final.logs 'logs: {value}' value "$_i18n_field_value"; printf '    %s\n' "$_i18n_text_a"; }
+  { local _i18n_text_a=; t _i18n_text_a bash.resumen_final.suggests_install_optional 'sugiere: --nivel 4-5, --max-min 0, o instalar herramientas opcionales'; printf '    %s\n' "$_i18n_text_a"; }
   return 1
 }
 
 mostrar_equivalente(){
-  printf '\nComando equivalente para repetir sin el menú:\n'
+  { local _i18n_text_a=; t _i18n_text_a bash.mostrar_equivalente.equivalent_command_repeat 'Comando equivalente para repetir sin el menú:'; printf '\n%s\n' "$_i18n_text_a"; }
   printf '  '
   local a ocultar=0
   for a in "$@"; do
-    if [ "$ocultar" -eq 1 ]; then printf '«contraseña» '; ocultar=0; continue; fi
+    if [ "$ocultar" -eq 1 ]; then { local _i18n_text_a=; t _i18n_text_a bash.mostrar_equivalente.password 'contraseña'; printf '«%s» ' "$_i18n_text_a"; }; ocultar=0; continue; fi
     if [ "$a" = --pass ]; then printf '%s ' "$a"; ocultar=1; continue; fi
     case "$a" in
       *[!A-Za-z0-9._/:=@%+-]*) printf '%q ' "$a";;
@@ -1631,14 +1565,14 @@ refrescar_monitor(){
 
 mostrar_objetivo(){
   if [ -z "$OBJ_BSSID" ] && [ -z "$OBJ_ESSID" ]; then
-    printf '    (sin objetivo: usa "Escanear y elegir")\n'
+    { local _i18n_text_a=; t _i18n_text_a bash.mostrar_objetivo.target_scan_choose '(sin objetivo: usa "Escanear y elegir")'; printf '    %s\n' "$_i18n_text_a"; }
   else
-    printf '    ESSID: %s · BSSID: %s · canal: %s\n' "${OBJ_ESSID:-?}" "${OBJ_BSSID:-?}" "${OBJ_CANAL:-?}"
+    { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_field_value= _i18n_field_detail= _i18n_field_context=; printf -v _i18n_field_value %s "${OBJ_ESSID:-?}"; printf -v _i18n_field_detail %s "${OBJ_BSSID:-?}"; printf -v _i18n_field_context %s "${OBJ_CANAL:-?}"; t _i18n_text_a bash.mostrar_objetivo.essid 'ESSID: {value}' value "$_i18n_field_value"; t _i18n_text_b bash.mostrar_objetivo.bssid 'BSSID: {detail}' detail "$_i18n_field_detail"; t _i18n_text_c bash.mostrar_objetivo.channel 'canal: {context}' context "$_i18n_field_context"; printf '    %s · %s · %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c"; }
   fi
   if [ -n "$OBJ_MON" ]; then
-    printf '    monitor activo: %s\n' "$OBJ_MON"
+    { local _i18n_text_a= _i18n_field_value=; printf -v _i18n_field_value %s "$OBJ_MON"; t _i18n_text_a bash.mostrar_objetivo.active_monitor 'monitor activo: {value}' value "$_i18n_field_value"; printf '    %s\n' "$_i18n_text_a"; }
   else
-    printf '    monitor: desactivado\n'
+    { local _i18n_text_a=; t _i18n_text_a bash.mostrar_objetivo.monitor_disabled 'monitor: desactivado'; printf '    %s\n' "$_i18n_text_a"; }
   fi
 }
 
@@ -1675,12 +1609,14 @@ escanear_elegir(){
   # objetivo elegido en memoria
   local salida=$1 interfaz=$2 numero linea bssid canal resto
   while true; do
-    printf '\nObjetivos vistos (por señal):\n'
-    printf '%s\n' "$salida" | awk '$1=="AP"{printf "  %s) %s  BSSID %s  canal %s  %s dBm\n", $2, substr($0, index($0,$6)), $3, $4, $5}'
-    numero=$(preguntar 'Número del objetivo (0 = no elegir)' '1')
+    { local _i18n_text_a=; t _i18n_text_a bash.escanear_elegir.targets_seen_signal 'Objetivos vistos (por señal):'; printf '\n%s\n' "$_i18n_text_a"; }
+    local _i18n_channel=
+    t _i18n_channel wifi.scan.channel_column canal
+    printf '%s\n' "$salida" | awk -v channel="$_i18n_channel" '$1=="AP"{printf "  %s) %s  BSSID %s  %s %s  %s dBm\n", $2, substr($0, index($0,$6)), $3, channel, $4, $5}'
+    numero=$({ local _i18n_text=; t _i18n_text bash.escanear_elegir.target_number_choose 'Número del objetivo (0 = no elegir)'; preguntar "$_i18n_text" '1'; })
     [ "$numero" = 0 ] && return 1
     linea=$(printf '%s\n' "$salida" | awk -v n="$numero" '$1=="AP" && $2==n {print; exit}')
-    [ -n "$linea" ] || { err "número fuera de la lista"; continue; }
+    [ -n "$linea" ] || { { local _i18n_text=; t _i18n_text bash.escanear_elegir.number_listed 'número fuera de la lista'; err "$_i18n_text"; }; continue; }
     bssid=$(printf '%s' "$linea" | awk '{print $3}')
     canal=$(printf '%s' "$linea" | awk '{print $4}')
     resto=$(printf '%s' "$linea" | awk '{out=""; for(i=6;i<=NF;i++) out=out (i>6?" ":"") $i; print out}')
@@ -1688,7 +1624,7 @@ escanear_elegir(){
     OBJ_CANAL=$canal
     OBJ_ESSID=$resto
     guardar_objetivo
-    ok "objetivo en memoria: ESSID='$OBJ_ESSID' BSSID=$OBJ_BSSID canal=$OBJ_CANAL (monitor: ${OBJ_MON:-$interfaz})"
+    { local _i18n_text=; t _i18n_text bash.escanear_elegir.target_memory_essid 'objetivo en memoria: ESSID='"'"'{obj_essid}'"'"' BSSID={obj_bssid} canal={obj_canal} (monitor: {obj_mon})' obj_essid "$OBJ_ESSID" obj_bssid "$OBJ_BSSID" obj_canal "$OBJ_CANAL" obj_mon "${OBJ_MON:-$interfaz}"; ok "$_i18n_text"; }
     return 0
   done
 }
@@ -1701,31 +1637,30 @@ escanear_objetivo(){
   # ¿hay un escaneo diferido reciente? ofrecer la lista guardada antes de
   # volver a tocar el hardware
   if guardado=$(escanear_diferido_reciente); then
-    if confirmar "hay un escaneo diferido de hace ${guardado%%|*} min en ${guardado#*|} (la red ya volvió): ¿usar su lista? (n = escanear de nuevo)"; then
+    if { local _i18n_text=; t _i18n_text bash.escanear_objetivo.lazy_scan_ago 'hay un escaneo diferido de hace {guardado} min en {guardado_next} (la red ya volvió): ¿usar su lista? (n = escanear de nuevo)' guardado "${guardado%%|*}" guardado_next "${guardado#*|}"; confirmar "$_i18n_text"; }; then
       salida=$(grep '^AP ' "${guardado#*|}")
       refrescar_monitor
       escanear_elegir "$salida" "${OBJ_MON:-la guardada en el log}"
       return
     fi
   fi
-  interfaz=$(preguntar_interfaz_wifi 'Interfaz WiFi para escanear' "$por_defecto")
+  interfaz=$({ local _i18n_text=; t _i18n_text bash.escanear_objetivo.wifi_interface_scanning 'Interfaz WiFi para escanear'; preguntar_interfaz_wifi "$_i18n_text" "$por_defecto"; })
   # la última lista guardada (diferida o clásica, sin límite de edad) también
   # vale aquí: reelegir objetivo no debería obligar a salir al menú de escaneo
   local ultima
-  printf 'Modo de escaneo:\n  1) ahora (el monitor queda ACTIVO al terminar; si es tu interfaz de internet tu SSH caerá y no volverá hasta desactivarlo)\n  2) diferido (monitor solo durante el escaneo; la red vuelve sola: reconecta y vuelve aquí a usar la lista)\n' >&2
+  { local _i18n_text_a= _i18n_text_b= _i18n_text_c=; t _i18n_text_a bash.escanear_objetivo.scan_mode 'Modo de escaneo:'; t _i18n_text_b bash.escanear_objetivo.now_monitor_remains 'ahora (el monitor queda ACTIVO al terminar; si es tu interfaz de internet tu SSH caerá y no volverá hasta desactivarlo)'; t _i18n_text_c bash.escanear_objetivo.delayed_monitor_during 'diferido (monitor solo durante el escaneo; la red vuelve sola: reconecta y vuelve aquí a usar la lista)'; printf '%s\n  1) %s\n  2) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c"; } >&2
   if ultima=$(escanear_ultima_lista); then
-    printf '  3) usar la última lista guardada (%s, %s AP sin reescanear)\n' \
-      "$(date -r "$ultima" '+%d/%m %H:%M')" "$(grep -c '^AP ' -- "$ultima")" >&2
+    { local _i18n_text_a= _i18n_field_value= _i18n_field_detail=; printf -v _i18n_field_value %s "$(date -r "$ultima" '+%d/%m %H:%M')"; printf -v _i18n_field_detail %s "$(grep -c '^AP ' -- "$ultima")"; t _i18n_text_a bash.escanear_objetivo.last_saved_list 'usar la última lista guardada ({value}, {detail} AP sin reescanear)' value "$_i18n_field_value" detail "$_i18n_field_detail"; printf '  3) %s\n' "$_i18n_text_a"; } >&2
   fi
-  printf '  0) cancelar\n' >&2
-  r=$(preguntar "Escaneo (1/2${ultima:+/3}/0)" 1) || return 1
+  { local _i18n_text_a=; t _i18n_text_a bash.escanear_objetivo.cancel cancelar; printf '  0) %s\n' "$_i18n_text_a"; } >&2
+  r=$({ local _i18n_text=; t _i18n_text bash.escanear_objetivo.scan 'Escaneo (1/2{ultima}/0)' ultima "${ultima:+/3}"; preguntar "$_i18n_text" 1; }) || return 1
   case "$r" in
-    3) [ -n "${ultima:-}" ] || { err "no hay ninguna lista guardada que reutilizar"; return 1; }
+    3) [ -n "${ultima:-}" ] || { { local _i18n_text=; t _i18n_text bash.escanear_objetivo.saved_list_reuse 'no hay ninguna lista guardada que reutilizar'; err "$_i18n_text"; }; return 1; }
        refrescar_monitor
        escanear_elegir "$(grep '^AP ' -- "$ultima")" "${OBJ_MON:-la guardada en el log}"
        return;;
     2) if [ -n "$(monitor_activo)" ]; then
-         err "la interfaz ya está en modo monitor: el diferido no puede armar el suyo; usa 1=ahora o desactiva el monitor antes"
+         { local _i18n_text=; t _i18n_text bash.escanear_objetivo.interface_already_monitor 'la interfaz ya está en modo monitor: el diferido no puede armar el suyo; usa 1=ahora o desactiva el monitor antes'; err "$_i18n_text"; }
          return 1
        fi
        lanzar_monitor_diferido wifi-escanear "$interfaz" \
@@ -1740,17 +1675,17 @@ escanear_objetivo(){
   log_guardado="$dir_guardado/wifi-escanear_clasico_$(date +%Y%m%d-%H%M%S)_$$_${RANDOM}.log"
   local -a orden=(python3 "$SCRIPT_DIR/extras_wifi.py" wifi-escanear --interfaz "$interfaz" --forzar
                   --guardar-en "$log_guardado")
-  info "escaneando el entorno (unos 20 s; la lista se guarda cada 10 s y al interrumpir)..."
+  { local _i18n_text=; t _i18n_text bash.escanear_objetivo.scanning_environment_about 'escaneando el entorno (unos 20 s; la lista se guarda cada 10 s y al interrumpir)...'; info "$_i18n_text"; }
   salida=$("${orden[@]}" 2>&1)
   rc=$?
   printf '%s\n' "$salida"
   if [ $rc -ne 0 ]; then
-    err "escaneo sin resultados"
-    [ -s "$log_guardado" ] && info "lista parcial guardada en $log_guardado (reelegible con la opción 3)"
+    { local _i18n_text=; t _i18n_text bash.escanear_objetivo.scan_results 'escaneo sin resultados'; err "$_i18n_text"; }
+    [ -s "$log_guardado" ] && { local _i18n_text=; t _i18n_text bash.escanear_objetivo.partial_list_saved 'lista parcial guardada en {log_guardado} (reelegible con la opción 3)' log_guardado "$log_guardado"; info "$_i18n_text"; }
     # no dejar tirado al que audita por SSH: si el escaneo falló, el monitor
     # no sirve para nada y la red no va a volver sola
     if [ "$(id -u)" = 0 ] && mon_fallido=$(monitor_activo) && [ -n "$mon_fallido" ]; then
-      aviso "desactivando el monitor para que la red vuelva (el escaneo falló)"
+      { local _i18n_text=; t _i18n_text bash.escanear_objetivo.disabling_monitor_so 'desactivando el monitor para que la red vuelva (el escaneo falló)'; aviso "$_i18n_text"; }
       python3 "$SCRIPT_DIR/extras_wifi.py" wifi-monitor \
         --interfaz "$mon_fallido" --accion desactivar >/dev/null 2>&1
       refrescar_monitor
@@ -1762,7 +1697,7 @@ escanear_objetivo(){
   # (opción 4 del menú y opción 3 del propio escaneo; el log final pisa al
   # parcial que el módulo fue volcando cada 10 s en esta misma ruta)
   if printf '%s\n' "$salida" > "$log_guardado" 2>/dev/null; then
-    info "lista guardada en $log_guardado (reelegible con la opción 4)"
+    { local _i18n_text=; t _i18n_text bash.escanear_objetivo.list_saved_re 'lista guardada en {log_guardado} (reelegible con la opción 4)' log_guardado "$log_guardado"; info "$_i18n_text"; }
   fi
   escanear_elegir "$salida" "$interfaz"
 }
@@ -1770,7 +1705,7 @@ escanear_objetivo(){
 preguntar_bssid(){
   local r
   while true; do
-    r=$(preguntar 'BSSID del AP autorizado (o "escanear" para elegir objetivo)' "$OBJ_BSSID") || {
+    r=$({ local _i18n_text=; t _i18n_text bash.preguntar_bssid.bssid_authorized_ap 'BSSID del AP autorizado (o "escanear" para elegir objetivo)'; preguntar "$_i18n_text" "$OBJ_BSSID"; }) || {
       printf '%s' "$r"; return 0; }
     case "$r" in
       # 1>&2: si quien llama captura con $( ), la lista de APs acababa
@@ -1783,14 +1718,14 @@ preguntar_bssid(){
       printf '%s' "$OBJ_BSSID"
       return 0
     fi
-    err "BSSID inválido: usa AA:BB:CC:DD:EE:FF, deja vacío para reutilizar el objetivo en memoria o escribe 'escanear'"
+    { local _i18n_text=; t _i18n_text bash.preguntar_bssid.invalid_bssid_aa 'BSSID inválido: usa AA:BB:CC:DD:EE:FF, deja vacío para reutilizar el objetivo en memoria o escribe '"'"'escanear'"'"''; err "$_i18n_text"; }
   done
 }
 
 preguntar_ssid(){
   local r
   while true; do
-    r=$(preguntar 'SSID de la red autorizada (o "escanear" para elegir objetivo)' "$OBJ_ESSID") || {
+    r=$({ local _i18n_text=; t _i18n_text bash.preguntar_ssid.ssid_authorized_network 'SSID de la red autorizada (o "escanear" para elegir objetivo)'; preguntar "$_i18n_text" "$OBJ_ESSID"; }) || {
       printf '%s' "$r"; return 0; }
     case "$r" in
       # 1>&2: si quien llama captura con $( ), la lista de APs acababa
@@ -1803,25 +1738,27 @@ preguntar_ssid(){
       printf '%s' "$r"
       return 0
     fi
-    err "necesito un SSID, o escribe 'escanear' para elegir objetivo"
+    { local _i18n_text=; t _i18n_text bash.preguntar_ssid.i_need_ssid 'necesito un SSID, o escribe '"'"'escanear'"'"' para elegir objetivo'; err "$_i18n_text"; }
   done
 }
 
 preguntar_canal(){
   local r
   while true; do
-    r=$(preguntar 'Canal del AP' "$OBJ_CANAL") || { printf '%s' "$r"; return 0; }
+    r=$({ local _i18n_text=; t _i18n_text bash.preguntar_canal.ap_channel 'Canal del AP'; preguntar "$_i18n_text" "$OBJ_CANAL"; }) || { printf '%s' "$r"; return 0; }
     if [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -ge 1 ] && [ "$r" -le 233 ]; then
       OBJ_CANAL=$r
       guardar_objetivo
       printf '%s' "$r"
       return 0
     fi
-    err "canal inválido (1..233); 'escanear' en el BSSID también lo rellena"
+    { local _i18n_text=; t _i18n_text bash.preguntar_canal.invalid_channel_scan 'canal inválido (1..233); '"'"'escanear'"'"' en el BSSID también lo rellena'; err "$_i18n_text"; }
   done
 }
 
 preguntar_interfaz_wifi(){
+  local _i18n_interface=
+  t _i18n_interface wifi.interface.prompt Interfaz
   # lista numerada de interfaces WiFi; se responde con el número
   local -a ifaces=()
   local i r linea def
@@ -1830,14 +1767,14 @@ preguntar_interfaz_wifi(){
   done < <(ls -d /sys/class/net/*/wireless 2>/dev/null \
            | sed 's|/sys/class/net/||;s|/wireless||')
   if [ "${#ifaces[@]}" -eq 0 ]; then
-    err "no hay ninguna interfaz WiFi en /sys/class/net"; return 2
+    { local _i18n_text=; t _i18n_text bash.preguntar_interfaz_wifi.wifi_interface_sys 'no hay ninguna interfaz WiFi en /sys/class/net'; err "$_i18n_text"; }; return 2
   fi
   def=$(ip -o route show default 2>/dev/null \
         | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}' | head -1)
-  printf 'Interfaces WiFi:\n' >&2
+  { local _i18n_text_a=; t _i18n_text_a bash.preguntar_interfaz_wifi.wifi_interfaces 'Interfaces WiFi:'; printf '%s\n' "$_i18n_text_a"; } >&2
   for ((i=0; i<${#ifaces[@]}; i++)); do
     local marca=""
-    [ "${ifaces[$i]}" = "$def" ] && marca="  ← ruta por defecto"
+    [ "${ifaces[$i]}" = "$def" ] && { local _i18n_text=; t _i18n_text bash.preguntar_interfaz_wifi.default_route 'ruta por defecto'; marca="  ← $_i18n_text"; }
     printf '  %d) %s%s\n' "$((i+1))" "${ifaces[$i]}" "$marca" >&2
   done
   local por_defecto=${2:-} i_def=1
@@ -1846,8 +1783,8 @@ preguntar_interfaz_wifi(){
       [ "${ifaces[$i]}" = "$por_defecto" ] && i_def=$((i+1))
     done
   fi
-  r=$(preguntar "${1:-Interfaz} (número o nombre)" \
-    "${por_defecto:-${OBJ_MON:-$i_def}}") || return 141
+  r=$({ local _i18n_text=; t _i18n_text bash.preguntar_interfaz_wifi.number_name '{value} (número o nombre)' value "${1:-$_i18n_interface}"; preguntar "$_i18n_text" \
+    "${por_defecto:-${OBJ_MON:-$i_def}}"; }) || return 141
   if [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -ge 1 ] && [ "$r" -le "${#ifaces[@]}" ]; then
     printf '%s' "${ifaces[$((r-1))]}"
   else
@@ -1864,23 +1801,23 @@ preguntar_interfaz_red(){
     [ -n "$linea" ] && ifaces+=("$linea")
   done < <(ls /sys/class/net 2>/dev/null | grep -v '^lo$')
   if [ "${#ifaces[@]}" -eq 0 ]; then
-    err "no hay interfaces de red"; return 2
+    { local _i18n_text=; t _i18n_text bash.preguntar_interfaz_red.network_interfaces 'no hay interfaces de red'; err "$_i18n_text"; }; return 2
   fi
   def=$(ip -o route show default 2>/dev/null \
         | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}' | head -1)
-  printf 'Interfaces de red (el MITM ARP va por la gestionada, NO hace\n' >&2
-  printf 'falta modo monitor; por cable también vale):\n' >&2
+  { local _i18n_text_a=; t _i18n_text_a bash.preguntar_interfaz_red.network_interfaces_mitm 'Interfaces de red (el MITM ARP va por la gestionada, NO hace'; printf '%s\n' "$_i18n_text_a"; } >&2
+  { local _i18n_text_a=; t _i18n_text_a bash.preguntar_interfaz_red.monitor_mode_missing 'falta modo monitor; por cable también vale):'; printf '%s\n' "$_i18n_text_a"; } >&2
   for ((i=0; i<${#ifaces[@]}; i++)); do
     local marca=""
-    [ "${ifaces[$i]}" = "$def" ] && marca="  ← ruta por defecto"
-    [ -e "/sys/class/net/${ifaces[$i]}/wireless" ] && marca="$marca (wifi)"
+    [ "${ifaces[$i]}" = "$def" ] && { local _i18n_text=; t _i18n_text bash.preguntar_interfaz_wifi.default_route 'ruta por defecto'; marca="  ← $_i18n_text"; }
+    [ -e "/sys/class/net/${ifaces[$i]}/wireless" ] && { local _i18n_text=; t _i18n_text bash.preguntar_interfaz_red.wifi '{marca} (wifi)' marca "$marca"; marca="$_i18n_text"; }
     printf '  %d) %s%s\n' "$((i+1))" "${ifaces[$i]}" "$marca" >&2
   done
   local i_def=1
   for ((i=0; i<${#ifaces[@]}; i++)); do
     [ "${ifaces[$i]}" = "$def" ] && i_def=$((i+1))
   done
-  r=$(preguntar "Interfaz (número o nombre)" "$i_def") || return 141
+  r=$({ local _i18n_text=; t _i18n_text bash.preguntar_interfaz_red.interface_number_name 'Interfaz (número o nombre)'; preguntar "$_i18n_text" "$i_def"; }) || return 141
   if [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -ge 1 ] && [ "$r" -le "${#ifaces[@]}" ]; then
     printf '%s' "${ifaces[$((r-1))]}"
   else
@@ -1891,26 +1828,26 @@ preguntar_interfaz_red(){
 preguntar_fase_ataque(){
   # ultimo paso en modos de exploit: 0) comprobacion  1) ataque
   local r
-  printf 'Último paso:\n  0) Comprobación (sin payloads malformados: solo exposición)\n  1) Ataque (payloads malformados acotados; PUEDE tumbar el servicio unos segundos)\n' >&2
-  r=$(preguntar 'Paso' 0) || { printf '%s' "$r"; return 0; }
+  { local _i18n_text_a= _i18n_text_b= _i18n_text_c=; t _i18n_text_a bash.preguntar_fase_ataque.last_step 'Último paso:'; t _i18n_text_b bash.preguntar_fase_ataque.checking_malformed_payloads 'Comprobación (sin payloads malformados: solo exposición)'; t _i18n_text_c bash.preguntar_fase_ataque.attack_bounded_malformed 'Ataque (payloads malformados acotados; PUEDE tumbar el servicio unos segundos)'; printf '%s\n  0) %s\n  1) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c"; } >&2
+  r=$({ local _i18n_text=; t _i18n_text bash.preguntar_fase_ataque.step Paso; preguntar "$_i18n_text" 0; }) || { printf '%s' "$r"; return 0; }
   case "$r" in
     0|comprobacion) printf comprobacion;;
     1|ataque) printf ataque;;
-    *) err "paso desconocido: $r"; return 2;;
+    *) { local _i18n_text=; t _i18n_text bash.preguntar_fase_ataque.unknown_step 'paso desconocido: {r}' r "$r"; err "$_i18n_text"; }; return 2;;
   esac
 }
 
 preguntar_accion(){
   # 1) plan  2) prueba — se aceptan también las palabras por compatibilidad
   local r
-  printf 'Acción:\n  1) plan (ensayo: valida sin tocar el objetivo)\n  2) prueba (ejecuta de verdad)\n' >&2
-  r=$(preguntar 'Acción' 1)
+  { local _i18n_text_a= _i18n_text_b= _i18n_text_c=; t _i18n_text_a bash.preguntar_accion.action 'Acción:'; t _i18n_text_b bash.preguntar_accion.plan_test_validates 'plan (ensayo: valida sin tocar el objetivo)'; t _i18n_text_c bash.preguntar_accion.test_actually_run 'prueba (ejecuta de verdad)'; printf '%s\n  1) %s\n  2) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c"; } >&2
+  r=$({ local _i18n_text=; t _i18n_text ui.action.prompt 'Acción'; preguntar "$_i18n_text" 1; })
   # en EOF preguntar imprime el defecto (1) y devuelve 141: se tolera,
   # el plan es el camino seguro
   case "$r" in
     1|plan) printf plan;;
     2|prueba) printf prueba;;
-    *) err "acción desconocida: $r"; return 2;;
+    *) { local _i18n_text=; t _i18n_text bash.preguntar_accion.unknown_action 'acción desconocida: {r}' r "$r"; err "$_i18n_text"; }; return 2;;
   esac
 }
 
@@ -1924,13 +1861,13 @@ activar_monitor_aqui(){
            | sed 's|/sys/class/net/||;s|/wireless||' | head -1)
   fi
   if [ -z "$base" ]; then
-    err "no hay interfaz WiFi que activar"; return 2
+    { local _i18n_text=; t _i18n_text bash.activar_monitor_aqui.wifi_interface_activate 'no hay interfaz WiFi que activar'; err "$_i18n_text"; }; return 2
   fi
   # 1>&2: el mensaje «wlpXmon en modo monitor. Úsala tal cual...» del
   # módulo iría a parar al $( ) del llamador y se pegaría a la interfaz
   if ! python3 "$SCRIPT_DIR/extras_wifi.py" wifi-monitor --interfaz "$base" \
        --accion activar --forzar 1>&2; then
-    err "no se pudo activar el modo monitor (¿ejecutado sin sudo?)"
+    { local _i18n_text=; t _i18n_text bash.activar_monitor_aqui.could_activate_monitor 'no se pudo activar el modo monitor (¿ejecutado sin sudo?)'; err "$_i18n_text"; }
     return 2
   fi
   refrescar_monitor
@@ -1966,16 +1903,16 @@ mon_retrasar_marcar(){
     retrasar:*)
       base=${r#retrasar:}
       if [ ! -e "/sys/class/net/$base/wireless" ]; then
-        err "«$base» no es una interfaz WiFi en /sys/class/net"; return 2
+        { local _i18n_text=; t _i18n_text bash.mon_retrasar_marcar.wifi_interface_sys '«{base}» no es una interfaz WiFi en /sys/class/net' base "$base"; err "$_i18n_text"; }; return 2
       fi
       ;;
     *)
       base=$(mon_base_por_defecto) \
-        || { err "no hay interfaz WiFi base para el monitor diferido (usa «retrasar:<interfaz>»)"; return 2; }
+        || { { local _i18n_text=; t _i18n_text bash.mon_retrasar_marcar.base_wifi_interface 'no hay interfaz WiFi base para el monitor diferido (usa «retrasar:<interfaz>»)'; err "$_i18n_text"; }; return 2; }
       ;;
   esac
   if [ "$(monitor_activo)" = "$base" ]; then
-    err "«$base» ya está en modo monitor: úsala por su nombre o desactívala antes de retrasar"
+    { local _i18n_text=; t _i18n_text bash.mon_retrasar_marcar.already_monitor_mode '«{base}» ya está en modo monitor: úsala por su nombre o desactívala antes de retrasar' base "$base"; err "$_i18n_text"; }
     return 2
   fi
   printf '@retrasar@%s' "$base"
@@ -2050,16 +1987,16 @@ lanzar_monitor_diferido(){
   # caído y la red perdida para nada). El menú guiado ofrece rellenar el
   # destino antes de llegar aquí; la CLI pura se cancela sin tocar nada.
   if diferido_faltan_destino "$tipo" "${args[@]}"; then
-    err "lanzamiento diferido cancelado: «$tipo» necesita --bssid o --canal (usa Escanear → elegir objetivo); no se ha tocado el monitor"
+    { local _i18n_text=; t _i18n_text bash.lanzar_monitor_diferido.delayed_launch_canceled 'lanzamiento diferido cancelado: «{tipo}» necesita --bssid o --canal (usa Escanear → elegir objetivo); no se ha tocado el monitor' tipo "$tipo"; err "$_i18n_text"; }
     return 2
   fi
   dir=$(mon_diferido_dir)
-  mkdir -p "$dir" 2>/dev/null || { err "no se puede crear el directorio de logs $dir"; return 2; }
+  mkdir -p "$dir" 2>/dev/null || { { local _i18n_text=; t _i18n_text bash.lanzar_monitor_diferido.cannot_create_log 'no se puede crear el directorio de logs {dir}' dir "$dir"; err "$_i18n_text"; }; return 2; }
   # el runner lo ejecuta root: mktemp -d da directorio 0700 del ejecutor
   # (bajo sudo, de root) — un usuario no puede sustituir el script; el log,
   # nombre único (segundo+pid+aleatorio) y noclobber para no pisar/enlazarse
   local rundir
-  rundir=$(mktemp -d 2>/dev/null) || { err "no se puede crear el directorio del runner"; return 2; }
+  rundir=$(mktemp -d 2>/dev/null) || { { local _i18n_text=; t _i18n_text bash.lanzar_monitor_diferido.cannot_create_runner 'no se puede crear el directorio del runner'; err "$_i18n_text"; }; return 2; }
   ts=$(date +%Y%m%d-%H%M%S)_$$_${RANDOM}
   runner="$rundir/${tipo}_${ts}.sh"
   log="$dir/${tipo}_${ts}.log"
@@ -2069,15 +2006,20 @@ lanzar_monitor_diferido(){
     printf 'BASE=%q\nTIPO=%q\nSENTINELA=%q\nMAXS=%q\nPIDFILE=%q\nLOG=%q\n' "$base" "$tipo" "@retrasar@$base" "$maxs" "${log%.log}.pid" "$log"
     printf 'ARGS=(' ; printf '%q ' "${args[@]}"; printf ')\n'
     printf '%s\n' \
-'if [ "${AUDITOR_MON_DIFERIDO:-}" != sync ]; then exec >>"$LOG" 2>&1 </dev/null; fi
+'SCRIPT_DIR=${SCRIPT%/*}
+source "$SCRIPT_DIR/i18n.sh"
+if [ "${AUDITOR_MON_DIFERIDO:-}" != sync ]; then exec >>"$LOG" 2>&1 </dev/null; fi
 echo $$ > "$PIDFILE" 2>/dev/null
-echo "[diferido] $(date "+%F %T") activando modo monitor en $BASE"
+t _i18n_runner wifi.deferred.activate "activando modo monitor en {interface}" interface "$BASE"
+printf "[diferido] %s %s\n" "$(date "+%F %T")" "$_i18n_runner"
 if ! act=$(timeout 180 python3 "$EXTRAS" wifi-monitor --interfaz "$BASE" --accion activar --forzar); then
   printf "%s\n" "$act"
-  echo "[diferido] ERROR: no se pudo activar el modo monitor"
+  t _i18n_runner wifi.deferred.activate_failed "ERROR: no se pudo activar el modo monitor"
+  printf "[diferido] %s\n" "$_i18n_runner"
   # airmon-ng check kill ya tumbó NetworkManager ANTES de fallar el start:
   # resucítalo y reconecta, o el equipo se queda sin red sin nada que restaurar
-  echo "[diferido] reaseguro: intentando resucitar NetworkManager y reconectar $BASE"
+  t _i18n_runner wifi.deferred.network_recovery "reaseguro: intentando resucitar NetworkManager y reconectar {interface}" interface "$BASE"
+  printf "[diferido] %s\n" "$_i18n_runner"
   python3 "$EXTRAS" wifi-monitor --interfaz "$BASE" --accion desactivar || true
   rm -f -- "$PIDFILE"
   exit 2
@@ -2085,19 +2027,23 @@ fi
 MON=$(printf "%s\n" "$act" | sed -n "s/^MONITOR=//p" | head -1)
 [ -n "$MON" ] || MON=$(printf "%s\n" "$act" | awk "/en modo monitor/{print \$1; exit}")
 if [ -z "$MON" ]; then
-  echo "[diferido] AVISO: el módulo no devolvió la interfaz monitor; se restaurará la base a ciegas"
+  t _i18n_runner wifi.deferred.missing_monitor "AVISO: el módulo no devolvió la interfaz monitor; se restaurará la base a ciegas"
+  printf "[diferido] %s\n" "$_i18n_runner"
   MON="$BASE"
 fi
 restaurar(){
-  echo "[diferido] $(date "+%F %T") desactivando monitor en $MON y reconectando WiFi"
+  t _i18n_runner wifi.deferred.restore "desactivando monitor en {interface} y reconectando WiFi" interface "$MON"
+  printf "[diferido] %s %s\n" "$(date "+%F %T")" "$_i18n_runner"
   # limpieza segura DENTRO del trap: al ejecutarse, bash ya ha terminado de
   # leer el guion (borrarse a sí mismo antes de exit es una carrera)
   rm -f -- "$0" "$PIDFILE"
   rmdir -- "$(dirname -- "$0")" 2>/dev/null
   if python3 "$EXTRAS" wifi-monitor --interfaz "$MON" --accion desactivar; then
-    echo "[diferido] $(date "+%F %T") restaurado: monitor desactivado y reconexión pedida a NetworkManager; prueba a reconectar el SSH"
+    t _i18n_runner wifi.deferred.restored "monitor desactivado y reconexión pedida a NetworkManager; prueba a reconectar el SSH"
+    printf "[diferido] %s restaurado: %s\n" "$(date "+%F %T")" "$_i18n_runner"
   else
-    echo "[diferido] AVISO: la restauración NO se verificó; usa wifi-reset o reconecta a mano"
+    t _i18n_runner wifi.deferred.restore_failed "AVISO: la restauración NO se verificó; usa wifi-reset o reconecta a mano"
+    printf "[diferido] %s\n" "$_i18n_runner"
     exit 3
   fi
 }
@@ -2105,12 +2051,15 @@ trap restaurar EXIT
 for i in "${!ARGS[@]}"; do
   [ "${ARGS[$i]}" = "$SENTINELA" ] && ARGS[$i]="$MON"
 done
-echo "[diferido] $(date "+%F %T") prueba: bash $SCRIPT --tipo $TIPO ${ARGS[*]} (tope ${MAXS}s)"
+t _i18n_runner wifi.deferred.test_label "prueba:"
+t _i18n_limit wifi.deferred.limit_label "tope"
+printf "[diferido] %s %s bash %s --tipo %s %s (%s %ss)\n" "$(date "+%F %T")" "$_i18n_runner" "$SCRIPT" "$TIPO" "${ARGS[*]}" "$_i18n_limit" "$MAXS"
 timeout -k 30 "$MAXS" bash "$SCRIPT" --tipo "$TIPO" "${ARGS[@]}"
 rc=$?
-echo "[diferido] $(date "+%F %T") prueba terminada (rc=$rc)"
+t _i18n_runner wifi.deferred.finished "prueba terminada (rc={status})" status "$rc"
+printf "[diferido] %s %s\n" "$(date "+%F %T")" "$_i18n_runner"
 exit $rc'
-  } > "$runner" || { err "no se pudo escribir el runner $runner"; return 2; }
+  } > "$runner" || { { _i18n_text=; t _i18n_text cli.startup.could_write_runner 'no se pudo escribir el runner {runner}' runner "$runner"; err "$_i18n_text"; }; return 2; }
   if [ "${AUDITOR_MON_DIFERIDO:-}" = sync ]; then
     # modo tests/depuración: el ciclo corre en primer plano, sin desasarse
     bash "$runner"
@@ -2120,7 +2069,7 @@ exit $rc'
     # un enlace plantado, directorio ilegible), el padre debe decirlo ya, no
     # anunciar un lanzamiento que murió al redirigir
     if ! ( set -C; : >> "$log" ) 2>/dev/null; then
-      err "no se puede crear el log $log (¿enlace o fichero existente?)"
+      { _i18n_text=; t _i18n_text cli.startup.cannot_create_log 'no se puede crear el log {log} (¿enlace o fichero existente?)' log "$log"; err "$_i18n_text"; }
       rm -f -- "$runner"; rmdir -- "$rundir" 2>/dev/null
       return 2
     fi
@@ -2143,14 +2092,14 @@ exit $rc'
       setsid nohup bash "$runner" >> "$log" 2>&1 < /dev/null &
     fi
     evento "ciclo diferido LANZADO tipo=$tipo base=$base systemd=$lanzado log=$log"
-    aviso "monitor diferido: $base pasará a modo monitor SOLO durante la prueba y volverá a gestionada + reconexión al terminar"
-    aviso "si tu SSH o tu internet van por $base, esta sesión caerá al activar: reconéctate cuando el log diga «restaurado»"
+    { _i18n_text=; t _i18n_text cli.startup.delayed_monitor_go 'monitor diferido: {base} pasará a modo monitor SOLO durante la prueba y volverá a gestionada + reconexión al terminar' base "$base"; aviso "$_i18n_text"; }
+    { _i18n_text=; t _i18n_text cli.startup.ssh_internet_goes 'si tu SSH o tu internet van por {base}, esta sesión caerá al activar: reconéctate cuando el log diga «restaurado»' base "$base"; aviso "$_i18n_text"; }
     if [ "$lanzado" -eq 1 ]; then
-      info "ciclo lanzado como unidad systemd (sobrevive a la limpieza de esta sesión)"
+      { _i18n_text=; t _i18n_text cli.startup.cycle_launched_unit 'ciclo lanzado como unidad systemd (sobrevive a la limpieza de esta sesión)'; info "$_i18n_text"; }
     else
-      info "ciclo lanzado en segundo plano (pid $!)"
+      { _i18n_text=; t _i18n_text cli.startup.loop_launched_background 'ciclo lanzado en segundo plano (pid {value})' value "$!"; info "$_i18n_text"; }
     fi
-    info "síguelo con: tail -f $log"
+    { _i18n_text=; t _i18n_text cli.startup.follow_tail_f 'síguelo con: tail -f {log}' log "$log"; info "$_i18n_text"; }
     # si esta sesión vive en la base que va a pasar a monitor, está condenada
     # a caer en segundos: salir del menú evita dejar prompts colgados y, sobre
     # todo, que el trap HUP entre en carrera con el runner (dos airmon-ng
@@ -2160,7 +2109,7 @@ exit $rc'
       ruta_dev=$(ip -o route show default 2>/dev/null \
                  | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}' | head -1)
       if [ -n "$ruta_dev" ] && [ "$ruta_dev" = "$base" ]; then
-        aviso "tu sesión vive por $base: salgo del menú; la sesión caerá en segundos y la red volverá sola — reconecta cuando el log diga «restaurado»"
+        { _i18n_text=; t _i18n_text cli.startup.session_lives_i 'tu sesión vive por {base}: salgo del menú; la sesión caerá en segundos y la red volverá sola — reconecta cuando el log diga «restaurado»' base "$base"; aviso "$_i18n_text"; }
         if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then
           # dentro de $( ) el exit solo mataría el subshell (y el ataque
           # seguiría preguntando): dejo centinela para que el menú aborte
@@ -2179,12 +2128,12 @@ preguntar_interfaz_mon(){
   refrescar_monitor
   if [ -n "$OBJ_MON" ]; then
     def="$OBJ_MON"
-    printf 'Interfaz monitor:\n  1) usar «%s»\n  2) activar (la pone en monitor ahora)\n  3) retrasar (monitor solo durante la prueba; la red vuelve sola)\n' "$def" >&2
-    r=$(preguntar "$1 (1/2/3 o nombre de interfaz)" "$def")
+    { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d= _i18n_field_value=; printf -v _i18n_field_value %s "$def"; t _i18n_text_a bash.preguntar_interfaz_mon.monitor_interface 'Interfaz monitor:'; t _i18n_text_b wifi.monitor.current_interface 'usar «{value}»' value "$_i18n_field_value"; t _i18n_text_c bash.preguntar_interfaz_mon.activate_puts_monitor 'activar (la pone en monitor ahora)'; t _i18n_text_d bash.preguntar_interfaz_mon.delay_monitor_during 'retrasar (monitor solo durante la prueba; la red vuelve sola)'; printf '%s\n  1) %s\n  2) %s\n  3) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d"; } >&2
+    r=$({ local _i18n_text=; t _i18n_text bash.preguntar_interfaz_mon.interface_name '{value} (1/2/3 o nombre de interfaz)' value "$1"; preguntar "$_i18n_text" "$def"; })
   else
     def=wlan0mon
-    printf 'Interfaz monitor — sin monitor activo:\n  1) usar «%s»\n  2) activar (la pone en monitor ahora)\n  3) retrasar (monitor solo durante la prueba; la red vuelve sola)\n' "$def" >&2
-    r=$(preguntar "$1 — 1/2/3 o nombre de interfaz" "$def")
+    { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d= _i18n_field_value=; printf -v _i18n_field_value %s "$def"; t _i18n_text_a bash.preguntar_interfaz_mon.monitor_interface_active 'Interfaz monitor — sin monitor activo:'; t _i18n_text_b wifi.monitor.current_interface 'usar «{value}»' value "$_i18n_field_value"; t _i18n_text_c bash.preguntar_interfaz_mon.activate_puts_monitor 'activar (la pone en monitor ahora)'; t _i18n_text_d bash.preguntar_interfaz_mon.delay_monitor_during 'retrasar (monitor solo durante la prueba; la red vuelve sola)'; printf '%s\n  1) %s\n  2) %s\n  3) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d"; } >&2
+    r=$({ local _i18n_text=; t _i18n_text wifi.monitor.inactive_interface_prompt '{value} — 1/2/3 o nombre de interfaz' value "$1"; preguntar "$_i18n_text" "$def"; })
   fi
   case "$r" in
     1) r=$def;;
@@ -2216,9 +2165,9 @@ ejecutar_ronda(){
 menu_tarjeta_wifi(){
   local opcion
   while true; do
-    printf '\n=== WiFi · Tarjeta de red ===\n'
-    printf '  1) Listar interfaces WiFi y su modo\n  2) Activar modo monitor\n  3) Desactivar modo monitor\n  4) Reiniciar/resetear interfaz (down/up + NM; opcional rebind de driver)\n  5) Cambiar/randomizar/restaurar la MAC\n  6) Conectar a una red WiFi (manual; deja guion .sh de reconexión)\n  7) Ver diario de eventos del kit (post-mortem tras caídas)\n  0) Volver\n'
-    opcion=$(preguntar 'Opción' 0)
+    { local _i18n_text_a= _i18n_text_b=; t _i18n_text_a menu.tarjeta_wifi.wi_fi WiFi; t _i18n_text_b menu.tarjeta_wifi.network_card 'Tarjeta de red'; printf '\n=== %s · %s ===\n' "$_i18n_text_a" "$_i18n_text_b"; }
+    { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d= _i18n_text_e= _i18n_text_f= _i18n_text_g= _i18n_text_h=; t _i18n_text_a menu.tarjeta_wifi.list_wifi_interfaces 'Listar interfaces WiFi y su modo'; t _i18n_text_b menu.tarjeta_wifi.activate_monitor_mode 'Activar modo monitor'; t _i18n_text_c menu.tarjeta_wifi.disable_monitor_mode 'Desactivar modo monitor'; t _i18n_text_d menu.tarjeta_wifi.reiniciar_resetear_interface 'Reiniciar/resetear interfaz (down/up + NM; opcional rebind de driver)'; t _i18n_text_e menu.tarjeta_wifi.cambiar_randomizar_restaurar 'Cambiar/randomizar/restaurar la MAC'; t _i18n_text_f menu.tarjeta_wifi.connect_wifi_network 'Conectar a una red WiFi (manual; deja guion .sh de reconexión)'; t _i18n_text_g menu.tarjeta_wifi.view_kit_event 'Ver diario de eventos del kit (post-mortem tras caídas)'; t _i18n_text_h menu.tarjeta_wifi.return Volver; printf '  1) %s\n  2) %s\n  3) %s\n  4) %s\n  5) %s\n  6) %s\n  7) %s\n  0) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d" "$_i18n_text_e" "$_i18n_text_f" "$_i18n_text_g" "$_i18n_text_h"; }
+    opcion=$({ local _i18n_text=; t _i18n_text menu.tarjeta_wifi.option 'Opción'; preguntar "$_i18n_text" 0; })
     case "$opcion" in
       0) return 0;;
       1) ejecutar_ronda 25;;
@@ -2227,8 +2176,8 @@ menu_tarjeta_wifi(){
       4) ejecutar_ronda 42;;
       5) ejecutar_ronda 44;;
       6) ejecutar_ronda 52;;
-      7) local f_ev; f_ev=$(eventos_log); [ -s "$f_ev" ] && tail -n 40 -- "$f_ev" || info "sin eventos registrados todavía ($f_ev)";;
-      *) err "opción desconocida: $opcion";;
+      7) local f_ev; f_ev=$(eventos_log); [ -s "$f_ev" ] && tail -n 40 -- "$f_ev" || { local _i18n_text=; t _i18n_text menu.tarjeta_wifi.events_recorded_yet 'sin eventos registrados todavía ({f_ev})' f_ev "$f_ev"; info "$_i18n_text"; };;
+      *) { local _i18n_text=; t _i18n_text menu.tarjeta_wifi.unknown_option 'opción desconocida: {opcion}' opcion "$opcion"; err "$_i18n_text"; };;
     esac
   done
 }
@@ -2236,10 +2185,10 @@ menu_tarjeta_wifi(){
 menu_wifi(){
   local opcion
   while true; do
-    printf '\n=== Auditoría WiFi ===\n'
-    printf '  1) Tarjeta de red (interfaces, modo monitor)\n  2) Escaneo de objetivos\n  3) Ataque WPA\n  4) Ataque WPS\n  5) Otros ataques (WEP, WPA3, evil twin, 802.1X, KRACK, PINes, BLE, SDR)\n  0) Volver\n'
+    { local _i18n_text_a=; t _i18n_text_a menu.wifi.wifi_audit 'Auditoría WiFi'; printf '\n=== %s ===\n' "$_i18n_text_a"; }
+    { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d= _i18n_text_e= _i18n_text_f=; t _i18n_text_a menu.wifi.network_card_interfaces 'Tarjeta de red (interfaces, modo monitor)'; t _i18n_text_b menu.wifi.target_scan 'Escaneo de objetivos'; t _i18n_text_c menu.wifi.wpa_attack 'Ataque WPA'; t _i18n_text_d menu.wifi.wps_attack 'Ataque WPS'; t _i18n_text_e menu.wifi.other_attacks_wep 'Otros ataques (WEP, WPA3, evil twin, 802.1X, KRACK, PINes, BLE, SDR)'; t _i18n_text_f menu.tarjeta_wifi.return Volver; printf '  1) %s\n  2) %s\n  3) %s\n  4) %s\n  5) %s\n  0) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d" "$_i18n_text_e" "$_i18n_text_f"; }
     mostrar_objetivo
-    opcion=$(preguntar 'Bloque' 0)
+    opcion=$({ local _i18n_text=; t _i18n_text menu.wifi.block Bloque; preguntar "$_i18n_text" 0; })
     case "$opcion" in
       0) return 0;;
       1) menu_tarjeta_wifi;;
@@ -2247,7 +2196,7 @@ menu_wifi(){
       3) menu_wpa;;
       4) menu_wps;;
       5) menu_otros_ataques;;
-      *) err "opción desconocida: $opcion";;
+      *) { local _i18n_text=; t _i18n_text menu.tarjeta_wifi.unknown_option 'opción desconocida: {opcion}' opcion "$opcion"; err "$_i18n_text"; };;
     esac
   done
 }
@@ -2255,10 +2204,10 @@ menu_wifi(){
 menu_otros_ataques(){
   local opcion
   while true; do
-    printf '\n=== WiFi · Otros ataques ===\n'
-    printf '  1) WEP: capturar IVs y crackear\n  2) WPA3-SAE: captura y conversión a 22000\n  3) Evil twin: clon abierto y conteo de asociaciones\n  4) Evil twin capturamanos: clonar BSSID, deauth y capturar handshakes\n  5) Enterprise: detectar APs 802.1X (MGT)\n  6) KRACK/FragAttacks: comprobación del cliente\n  7) WPS: PINes por defecto de fabricante\n  8) Bluetooth/BLE: descubrimiento\n  9) SDR: comprobación de hardware RTL-SDR\n  0) Volver\n'
+    { local _i18n_text_a= _i18n_text_b=; t _i18n_text_a menu.tarjeta_wifi.wi_fi WiFi; t _i18n_text_b menu.otros_ataques.other_attacks 'Otros ataques'; printf '\n=== %s · %s ===\n' "$_i18n_text_a" "$_i18n_text_b"; }
+    { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d= _i18n_text_e= _i18n_text_f= _i18n_text_g= _i18n_text_h= _i18n_text_i= _i18n_text_j=; t _i18n_text_a menu.otros_ataques.wep_capture_ivs 'WEP: capturar IVs y crackear'; t _i18n_text_b menu.otros_ataques.wpa3_sae_capture 'WPA3-SAE: captura y conversión a 22000'; t _i18n_text_c menu.otros_ataques.evil_twin_open 'Evil twin: clon abierto y conteo de asociaciones'; t _i18n_text_d menu.otros_ataques.evil_twin_handcapturer 'Evil twin capturamanos: clonar BSSID, deauth y capturar handshakes'; t _i18n_text_e menu.otros_ataques.enterprise_detect_aps 'Enterprise: detectar APs 802.1X (MGT)'; t _i18n_text_f menu.otros_ataques.krack_fragattacks_client 'KRACK/FragAttacks: comprobación del cliente'; t _i18n_text_g menu.otros_ataques.wps_manufacturer_default 'WPS: PINes por defecto de fabricante'; t _i18n_text_h menu.otros_ataques.bluetooth_ble_discovery 'Bluetooth/BLE: descubrimiento'; t _i18n_text_i menu.otros_ataques.sdr_rtl_sdr 'SDR: comprobación de hardware RTL-SDR'; t _i18n_text_j menu.tarjeta_wifi.return Volver; printf '  1) %s\n  2) %s\n  3) %s\n  4) %s\n  5) %s\n  6) %s\n  7) %s\n  8) %s\n  9) %s\n  0) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d" "$_i18n_text_e" "$_i18n_text_f" "$_i18n_text_g" "$_i18n_text_h" "$_i18n_text_i" "$_i18n_text_j"; }
     mostrar_objetivo
-    opcion=$(preguntar 'Opción' 0)
+    opcion=$({ local _i18n_text=; t _i18n_text menu.tarjeta_wifi.option 'Opción'; preguntar "$_i18n_text" 0; })
     case "$opcion" in
       0) return 0;;
       1) ejecutar_ronda 31;;
@@ -2270,7 +2219,7 @@ menu_otros_ataques(){
       7) ejecutar_ronda 36;;
       8) ejecutar_ronda 37;;
       9) ejecutar_ronda 38;;
-      *) err "opción desconocida: $opcion";;
+      *) { local _i18n_text=; t _i18n_text menu.tarjeta_wifi.unknown_option 'opción desconocida: {opcion}' opcion "$opcion"; err "$_i18n_text"; };;
     esac
   done
 }
@@ -2278,10 +2227,10 @@ menu_otros_ataques(){
 menu_escaneo(){
   local opcion f_ultima
   while true; do
-    printf '\n=== WiFi · Escaneo de objetivos ===\n'
-    printf '  1) Escanear y elegir objetivo (deja el monitor activo)\n  2) Ver objetivo en memoria\n  3) Escaneo vivo por emanación (watch + nmcli, sin monitor; Ctrl-C sale)\n  4) Reelegir objetivo del último escaneo (lista guardada, sin reescanear)\n  0) Volver\n'
+    { local _i18n_text_a= _i18n_text_b=; t _i18n_text_a menu.tarjeta_wifi.wi_fi WiFi; t _i18n_text_b menu.wifi.target_scan 'Escaneo de objetivos'; printf '\n=== %s · %s ===\n' "$_i18n_text_a" "$_i18n_text_b"; }
+    { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d= _i18n_text_e=; t _i18n_text_a menu.escaneo.scan_choose_target 'Escanear y elegir objetivo (deja el monitor activo)'; t _i18n_text_b menu.escaneo.view_target_memory 'Ver objetivo en memoria'; t _i18n_text_c menu.escaneo.emanation_live_scan 'Escaneo vivo por emanación (watch + nmcli, sin monitor; Ctrl-C sale)'; t _i18n_text_d menu.escaneo.reselect_target_last 'Reelegir objetivo del último escaneo (lista guardada, sin reescanear)'; t _i18n_text_e menu.tarjeta_wifi.return Volver; printf '  1) %s\n  2) %s\n  3) %s\n  4) %s\n  0) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d" "$_i18n_text_e"; }
     mostrar_objetivo
-    opcion=$(preguntar 'Opción' 0)
+    opcion=$({ local _i18n_text=; t _i18n_text menu.tarjeta_wifi.option 'Opción'; preguntar "$_i18n_text" 0; })
     case "$opcion" in
       0) return 0;;
       1) escanear_objetivo;;
@@ -2290,9 +2239,9 @@ menu_escaneo(){
       4) if f_ultima=$(escanear_ultima_lista); then
            escanear_elegir "$(grep '^AP ' "$f_ultima")" "${OBJ_MON:-la guardada en el log}"
          else
-           err "aún no hay ninguna lista de escaneo guardada: lanza primero un escaneo (1)"
+           { local _i18n_text=; t _i18n_text menu.escaneo.scan_list_saved 'aún no hay ninguna lista de escaneo guardada: lanza primero un escaneo (1)'; err "$_i18n_text"; }
          fi;;
-      *) err "opción desconocida: $opcion";;
+      *) { local _i18n_text=; t _i18n_text menu.tarjeta_wifi.unknown_option 'opción desconocida: {opcion}' opcion "$opcion"; err "$_i18n_text"; };;
     esac
   done
 }
@@ -2300,17 +2249,17 @@ menu_escaneo(){
 menu_wpa(){
   local opcion
   while true; do
-    printf '\n=== WiFi · Ataque WPA ===\n'
-    printf '  1) Analizar captura o hash WPA\n  2) Captura dirigida (con desautenticación)\n  3) Captura PMKID dirigida\n  4) Desautenticación\n  0) Volver\n'
+    { local _i18n_text_a= _i18n_text_b=; t _i18n_text_a menu.tarjeta_wifi.wi_fi WiFi; t _i18n_text_b menu.wifi.wpa_attack 'Ataque WPA'; printf '\n=== %s · %s ===\n' "$_i18n_text_a" "$_i18n_text_b"; }
+    { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d= _i18n_text_e=; t _i18n_text_a menu.wpa.analyze_capture_hash 'Analizar captura o hash WPA'; t _i18n_text_b menu.wpa.directed_capture_deauthentication 'Captura dirigida (con desautenticación)'; t _i18n_text_c menu.wpa.targeted_pmkid_capture 'Captura PMKID dirigida'; t _i18n_text_d menu.wpa.deauthentication 'Desautenticación'; t _i18n_text_e menu.tarjeta_wifi.return Volver; printf '  1) %s\n  2) %s\n  3) %s\n  4) %s\n  0) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d" "$_i18n_text_e"; }
     mostrar_objetivo
-    opcion=$(preguntar 'Opción' 0)
+    opcion=$({ local _i18n_text=; t _i18n_text menu.tarjeta_wifi.option 'Opción'; preguntar "$_i18n_text" 0; })
     case "$opcion" in
       0) return 0;;
       1) ejecutar_ronda 3;;
       2) ejecutar_ronda 19;;
       3) ejecutar_ronda 7;;
       4) ejecutar_ronda 13;;
-      *) err "opción desconocida: $opcion";;
+      *) { local _i18n_text=; t _i18n_text menu.tarjeta_wifi.unknown_option 'opción desconocida: {opcion}' opcion "$opcion"; err "$_i18n_text"; };;
     esac
   done
 }
@@ -2318,10 +2267,10 @@ menu_wpa(){
 menu_wps(){
   local opcion
   while true; do
-    printf '\n=== WiFi · Ataque WPS ===\n'
-    printf '  1) Escaneo pasivo WPS (wash)\n  2) Evidencia pasiva WPS (pcap)\n  3) WPS PIN: prueba acotada (Reaver; admite Pixie Dust)\n  4) WPS PIN: prueba prolongada (Reaver)\n  5) WPSplinter: huella Broadcom (fingerprinter)\n  6) WPSplinter: provocación acotada (RIESGO DoS)\n  7) WPSplinter: YARA sobre firmware del router\n  0) Volver\n'
+    { local _i18n_text_a= _i18n_text_b=; t _i18n_text_a menu.tarjeta_wifi.wi_fi WiFi; t _i18n_text_b menu.wifi.wps_attack 'Ataque WPS'; printf '\n=== %s · %s ===\n' "$_i18n_text_a" "$_i18n_text_b"; }
+    { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d= _i18n_text_e= _i18n_text_f= _i18n_text_g= _i18n_text_h=; t _i18n_text_a menu.wps.passive_scan_wps 'Escaneo pasivo WPS (wash)'; t _i18n_text_b menu.wps.passive_evidence_wps 'Evidencia pasiva WPS (pcap)'; t _i18n_text_c menu.wps.wps_pin_bounded 'WPS PIN: prueba acotada (Reaver; admite Pixie Dust)'; t _i18n_text_d menu.wps.wps_pin_long 'WPS PIN: prueba prolongada (Reaver)'; t _i18n_text_e menu.wps.wpsplinter_broadcom_fingerprint 'WPSplinter: huella Broadcom (fingerprinter)'; t _i18n_text_f menu.wps.wpsplinter_limited_provocation 'WPSplinter: provocación acotada (RIESGO DoS)'; t _i18n_text_g menu.wps.wpsplinter_yara_about 'WPSplinter: YARA sobre firmware del router'; t _i18n_text_h menu.tarjeta_wifi.return Volver; printf '  1) %s\n  2) %s\n  3) %s\n  4) %s\n  5) %s\n  6) %s\n  7) %s\n  0) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d" "$_i18n_text_e" "$_i18n_text_f" "$_i18n_text_g" "$_i18n_text_h"; }
     mostrar_objetivo
-    opcion=$(preguntar 'Opción' 0)
+    opcion=$({ local _i18n_text=; t _i18n_text menu.tarjeta_wifi.option 'Opción'; preguntar "$_i18n_text" 0; })
     case "$opcion" in
       0) return 0;;
       1) ejecutar_ronda 14;;
@@ -2331,7 +2280,7 @@ menu_wps(){
       5) ejecutar_ronda 28;;
       6) ejecutar_ronda 29;;
       7) ejecutar_ronda 30;;
-      *) err "opción desconocida: $opcion";;
+      *) { local _i18n_text=; t _i18n_text menu.tarjeta_wifi.unknown_option 'opción desconocida: {opcion}' opcion "$opcion"; err "$_i18n_text"; };;
     esac
   done
 }
@@ -2339,21 +2288,21 @@ menu_wps(){
 # --- Certificados y claves cifradas: comprobar contraseña (v1.14.0) ---
 CERT_MAX_INTENTOS=${AUDITOR_CERT_MAX:-100000}
 [[ "$CERT_MAX_INTENTOS" =~ ^[0-9]+$ ]] || {
-  aviso "AUDITOR_CERT_MAX='$AUDITOR_CERT_MAX' no es un entero; uso 100000 (0 = sin límite)"
+  { _i18n_text=; t _i18n_text cli.startup.auditor_cert_max 'AUDITOR_CERT_MAX='"'"'{auditor_cert_max}'"'"' no es un entero; uso 100000 (0 = sin límite)' auditor_cert_max "$AUDITOR_CERT_MAX"; aviso "$_i18n_text"; }
   CERT_MAX_INTENTOS=100000; }
 CERT_MSG=''
 
 cert_desc_tipo(){
   case $1 in
-    pkcs12) printf 'PKCS#12 (.p12 / .pfx)';;
-    x509_pem) printf 'certificado X.509 en PEM';;
-    x509_der) printf 'certificado X.509 en DER';;
-    pkcs7) printf 'PKCS#7/CMS cifrado con contraseña';;
-    pkcs7-plain) printf 'PKCS#7 (.p7b) sólo con certificados';;
-    pemkey) printf 'clave privada cifrada en PEM';;
-    pemkey-abierto) printf 'clave privada sin cifrar';;
-    openssh) printf 'clave privada OpenSSH';;
-    jks) printf 'Java KeyStore (.jks)';;
+    pkcs12) { local _i18n_text_a=; t _i18n_text_a bash.cert_desc_tipo.pkcs_p12_pfx 'PKCS#12 (.p12 / .pfx)'; printf %s "$_i18n_text_a"; };;
+    x509_pem) { local _i18n_text_a=; t _i18n_text_a bash.cert_desc_tipo.x_certificate_pem 'certificado X.509 en PEM'; printf %s "$_i18n_text_a"; };;
+    x509_der) { local _i18n_text_a=; t _i18n_text_a bash.cert_desc_tipo.x_certificate_der 'certificado X.509 en DER'; printf %s "$_i18n_text_a"; };;
+    pkcs7) { local _i18n_text_a=; t _i18n_text_a bash.cert_desc_tipo.pkcs_cms_password 'PKCS#7/CMS cifrado con contraseña'; printf %s "$_i18n_text_a"; };;
+    pkcs7-plain) { local _i18n_text_a=; t _i18n_text_a bash.cert_desc_tipo.pkcs_p7b_certificates 'PKCS#7 (.p7b) sólo con certificados'; printf %s "$_i18n_text_a"; };;
+    pemkey) { local _i18n_text_a=; t _i18n_text_a bash.cert_desc_tipo.private_key_encrypted 'clave privada cifrada en PEM'; printf %s "$_i18n_text_a"; };;
+    pemkey-abierto) { local _i18n_text_a=; t _i18n_text_a bash.cert_desc_tipo.unencrypted_private_key 'clave privada sin cifrar'; printf %s "$_i18n_text_a"; };;
+    openssh) { local _i18n_text_a=; t _i18n_text_a bash.cert_desc_tipo.private_key_openssh 'clave privada OpenSSH'; printf %s "$_i18n_text_a"; };;
+    jks) { local _i18n_text_a=; t _i18n_text_a bash.cert_desc_tipo.java_keystore_jks 'Java KeyStore (.jks)'; printf %s "$_i18n_text_a"; };;
     *) printf '%s' "$1";;
   esac
 }
@@ -2410,34 +2359,34 @@ cert_analizar(){
   local tipo=$1
   case $tipo in
     x509_pem|x509_der)
-      aviso 'Un certificado X.509 es dato público: no lleva contraseña.'
-      aviso 'La contraseña protege la CLAVE PRIVADA: usa «Clave privada cifrada» con su .key/.pem'
+      { local _i18n_text=; t _i18n_text bash.cert_analizar.x_certificate_public 'Un certificado X.509 es dato público: no lleva contraseña.'; aviso "$_i18n_text"; }
+      { local _i18n_text=; t _i18n_text bash.cert_analizar.password_protect_private 'La contraseña protege la CLAVE PRIVADA: usa «Clave privada cifrada» con su .key/.pem'; aviso "$_i18n_text"; }
       return 1;;
     pkcs7-plain)
-      aviso 'Este PKCS#7 sólo contiene certificados (el .p7b habitual): no lleva contraseña.'
-      aviso 'Si esperabas un fichero cifrado (.p7m/CMS con destinatario de contraseña), comprueba el fichero'
+      { local _i18n_text=; t _i18n_text bash.cert_analizar.pkcs_contains_certificates 'Este PKCS#7 sólo contiene certificados (el .p7b habitual): no lleva contraseña.'; aviso "$_i18n_text"; }
+      { local _i18n_text=; t _i18n_text bash.cert_analizar.were_expecting_encrypted 'Si esperabas un fichero cifrado (.p7m/CMS con destinatario de contraseña), comprueba el fichero'; aviso "$_i18n_text"; }
       return 1;;
     pemkey-abierto)
-      aviso 'La clave privada no está cifrada: no hay contraseña que comprobar'
+      { local _i18n_text=; t _i18n_text bash.cert_analizar.private_key_encrypted 'La clave privada no está cifrada: no hay contraseña que comprobar'; aviso "$_i18n_text"; }
       return 1;;
     unknown)
-      err 'No reconozco el formato. Soportados: .p12/.pfx, .cer/.crt (PEM o DER), .p7b/.p7c/.p7m, claves PEM cifradas, claves OpenSSH y .jks'
+      { local _i18n_text=; t _i18n_text bash.cert_analizar.i_don_t 'No reconozco el formato. Soportados: .p12/.pfx, .cer/.crt (PEM o DER), .p7b/.p7c/.p7m, claves PEM cifradas, claves OpenSSH y .jks'; err "$_i18n_text"; }
       return 1;;
     jks)
-      command -v keytool >/dev/null 2>&1 || { err 'La opción .jks requiere keytool (JDK)'; return 1; }
-      aviso 'En .jks la contraseña viaja como argumento de keytool (visible en ps para otros usuarios locales)'
+      command -v keytool >/dev/null 2>&1 || { { local _i18n_text=; t _i18n_text bash.cert_analizar.jks_option_requires 'La opción .jks requiere keytool (JDK)'; err "$_i18n_text"; }; return 1; }
+      { local _i18n_text=; t _i18n_text bash.cert_analizar.jks_password_travels 'En .jks la contraseña viaja como argumento de keytool (visible en ps para otros usuarios locales)'; aviso "$_i18n_text"; }
       ;;
     openssh)
-      command -v ssh-keygen >/dev/null 2>&1 || { err 'La opción OpenSSH requiere ssh-keygen'; return 1; }
+      command -v ssh-keygen >/dev/null 2>&1 || { { local _i18n_text=; t _i18n_text bash.cert_analizar.option_openssh_requires 'La opción OpenSSH requiere ssh-keygen'; err "$_i18n_text"; }; return 1; }
       cert_openssh_cifrada "$2"
       case $? in
-        0) aviso 'En claves OpenSSH la passphrase viaja como argumento de ssh-keygen (visible en ps)';;
-        1) aviso 'La clave OpenSSH no está cifrada: no hay contraseña que comprobar'; return 1;;
-        *) err 'No es una clave OpenSSH válida'; return 1;;
+        0) { local _i18n_text=; t _i18n_text bash.cert_analizar.openssh_keys_passphrase 'En claves OpenSSH la passphrase viaja como argumento de ssh-keygen (visible en ps)'; aviso "$_i18n_text"; };;
+        1) { local _i18n_text=; t _i18n_text bash.cert_analizar.openssh_key_encrypted 'La clave OpenSSH no está cifrada: no hay contraseña que comprobar'; aviso "$_i18n_text"; }; return 1;;
+        *) { local _i18n_text=; t _i18n_text bash.cert_analizar.valid_key_openssh 'No es una clave OpenSSH válida'; err "$_i18n_text"; }; return 1;;
       esac
       ;;
     pkcs7)
-      aviso 'En CMS con destinatario de contraseña la contraseña viaja como argumento de openssl (visible en ps)'
+      { local _i18n_text=; t _i18n_text bash.cert_analizar.cms_password_recipient 'En CMS con destinatario de contraseña la contraseña viaja como argumento de openssl (visible en ps)'; aviso "$_i18n_text"; }
       ;;
   esac
   return 0
@@ -2486,7 +2435,7 @@ hint_reanudar(){
   # tanda como en CPU): si el tope se agotó, repetir el mismo AUDITOR_CERT_MAX
   # sería un no-op y CERT_HINT_MAX=0 imprime el comando que sí avanza.
   [ -n "${CERT_REANUDA:-}" ] || return 0
-  info "Continúa la búsqueda con: AUDITOR_CERT_MAX=${CERT_HINT_MAX-$CERT_MAX_INTENTOS} $SCRIPT_DIR/auditor_generico.sh --tipo cert-crack $1 --ultima-palabra '$CERT_REANUDA'"
+  { local _i18n_text=; t _i18n_text cert.resume.command 'Continúa la búsqueda con:'; info "$_i18n_text AUDITOR_CERT_MAX=${CERT_HINT_MAX-$CERT_MAX_INTENTOS} $SCRIPT_DIR/auditor_generico.sh --tipo cert-crack $1 --ultima-palabra '$CERT_REANUDA'"; }
 }
 
 _decode_idx_bf(){
@@ -2604,21 +2553,22 @@ _dni_comprobar(){
   # los cuatro formatos admitidos: 12345678Z, 12345678-Z, 12345678z,
   # 12345678-z. Imprime el veredicto; sale 0 válido / 1 letra incorrecta /
   # 2 formato no reconocido.
-  python3 - "$1" <<'PY'
+  python3 - "$1" "$SCRIPT_DIR" <<'PY'
 import re
 import sys
+sys.path.insert(0, sys.argv[2])
+from i18n import t
 v = sys.argv[1].strip()
 m = re.fullmatch(r"(\d{8})-?([A-Za-z])", v)
 if not m:
-    print("formato no reconocido: se espera 12345678Z, 12345678-Z, "
-          "12345678z o 12345678-z")
+    print(t("dni.check.invalid_format", "formato no reconocido: se espera 12345678Z, 12345678-Z, 12345678z o 12345678-z"))
     sys.exit(2)
 num, letra = m.group(1), m.group(2).upper()
 ok = "TRWAGMYFPDXBNJZSQVHLCKE"[int(num) % 23]
 if letra == ok:
-    print(f"DNI válido: la letra oficial de {num} es {ok}")
+    print(t("dni.check.valid_letter", "DNI válido: la letra oficial de {number} es {letter}", number=num, letter=ok))
     sys.exit(0)
-print(f"DNI NO válido: a {num} le corresponde {ok}, no {letra}")
+print(t("dni.check.invalid_letter", "DNI NO válido: a {number} le corresponde {expected}, no {actual}", number=num, expected=ok, actual=letra))
 sys.exit(1)
 PY
 }
@@ -2684,23 +2634,23 @@ preguntar_wordlist(){
   # y devuelve el centinela @todos, que cada consumidor sabe expandir.
   local r f i=1 sel rc=0
   local -a wls=()
-  r=$(preguntar 'Ruta de la wordlist (o «listar» para ver las del kit)' '') || return 141
+  r=$({ local _i18n_text=; t _i18n_text bash.preguntar_wordlist.wordlist_path_list 'Ruta de la wordlist (o «listar» para ver las del kit)'; preguntar "$_i18n_text" ''; }) || return 141
   case "$r" in
     @todos|todos|TODOS|Todos)
       printf '@todos';;
     listar|Lista|lista|LISTAR)
       while IFS= read -r f; do wls+=("$f"); done < <(
         find "$WL_DIR" -maxdepth 1 -type f -name '*.txt' -printf '%f\n' 2>/dev/null | sort)
-      if [ "${#wls[@]}" -eq 0 ]; then err "no hay wordlists en $WL_DIR"; return 2; fi
-      printf 'Wordlists en %s:\n' "$WL_DIR" >&2
+      if [ "${#wls[@]}" -eq 0 ]; then { local _i18n_text=; t _i18n_text bash.preguntar_wordlist.wordlists 'no hay wordlists en {wl_dir}' wl_dir "$WL_DIR"; err "$_i18n_text"; }; return 2; fi
+      { local _i18n_text_a= _i18n_field_value=; printf -v _i18n_field_value %s "$WL_DIR"; t _i18n_text_a cert.wordlist.directory_heading 'Wordlists en {value}:' value "$_i18n_field_value"; printf '%s\n' "$_i18n_text_a"; } >&2
       for f in "${wls[@]}"; do
-        printf '  %d) %s (%s líneas)\n' "$i" "$f" "$(wc -l < "$WL_DIR/$f" 2>/dev/null || echo '?')" >&2
+        { local _i18n_text_a= _i18n_field_value= _i18n_field_detail= _i18n_field_context=; printf -v _i18n_field_value %d "$i"; printf -v _i18n_field_detail %s "$f"; printf -v _i18n_field_context %s "$(wc -l < "$WL_DIR/$f" 2>/dev/null || echo '?')"; t _i18n_text_a bash.preguntar_wordlist.lines '{detail} ({context} líneas)' detail "$_i18n_field_detail" context "$_i18n_field_context"; printf '  %s) %s\n' "$_i18n_field_value" "$_i18n_text_a"; } >&2
         i=$((i+1))
       done
-      printf '  %d) Usar todos los diccionarios\n' "$i" >&2
-      sel=$(preguntar 'Número de wordlist' 1) || return 141
+      { local _i18n_text_a= _i18n_field_value=; printf -v _i18n_field_value %d "$i"; t _i18n_text_a bash.preguntar_wordlist.dictionaries 'Usar todos los diccionarios'; printf '  %s) %s\n' "$_i18n_field_value" "$_i18n_text_a"; } >&2
+      sel=$({ local _i18n_text=; t _i18n_text bash.preguntar_wordlist.wordlist_number 'Número de wordlist'; preguntar "$_i18n_text" 1; }) || return 141
       if ! [[ "$sel" =~ ^[0-9]+$ ]] || [ "$sel" -lt 1 ] || [ "$sel" -gt "$i" ]; then
-        err 'número fuera de rango'; return 2
+        { local _i18n_text=; t _i18n_text bash.navegar_capturas.number_out_range 'número fuera de rango'; err "$_i18n_text"; }; return 2
       fi
       if [ "$sel" = "$i" ]; then printf '@todos'
       else printf '%s' "$WL_DIR/${wls[$((sel-1))]}"; fi;;
@@ -2713,22 +2663,23 @@ preguntar_wordlist(){
 probar_clave_manual(){
   local tipo=$1 ruta=$2 clave estado
   if [ ! -t 0 ]; then
-    err 'Introduce la contraseña desde un terminal interactivo'
+    { local _i18n_text=; t _i18n_text bash.probar_clave_manual.enter_password_interactive 'Introduce la contraseña desde un terminal interactivo'; err "$_i18n_text"; }
     return 0
   fi
-  IFS= read -r -s -p 'Contraseña (se comprueba al dar Intro): ' clave
+  local _i18n_secret_prompt=; t _i18n_secret_prompt bash.probar_clave_manual.password_checked_entering 'Contraseña (se comprueba al dar Intro)'
+  IFS= read -r -s -p "$_i18n_secret_prompt: " clave
   estado=$?
   printf '\n' >&2
   [ "$estado" -eq 0 ] || return 0
   cert_verificar "$tipo" "$ruta" "$clave"; estado=$?
   unset clave
   case $estado in
-    0) ok 'La contraseña coincide';;
-    1) aviso 'La contraseña no coincide o el archivo está dañado';;
+    0) { local _i18n_text=; t _i18n_text bash.probar_clave_manual.password_matches 'La contraseña coincide'; ok "$_i18n_text"; };;
+    1) { local _i18n_text=; t _i18n_text bash.probar_clave_manual.password_match_file 'La contraseña no coincide o el archivo está dañado'; aviso "$_i18n_text"; };;
     2) if [ "$CERT_MSG" = 'sin-MAC' ]; then
-         aviso 'El archivo no contiene un código de integridad (MAC) para verificar la contraseña'
+         { local _i18n_text=; t _i18n_text bash.probar_clave_manual.file_contain_integrity 'El archivo no contiene un código de integridad (MAC) para verificar la contraseña'; aviso "$_i18n_text"; }
        else
-         err 'No se pudo verificar: revisa el formato y la compatibilidad de OpenSSL'
+         { local _i18n_text=; t _i18n_text bash.probar_clave_manual.could_verify_check 'No se pudo verificar: revisa el formato y la compatibilidad de OpenSSL'; err "$_i18n_text"; }
        fi;;
   esac
 }
@@ -2745,14 +2696,14 @@ probar_clave_diccionario(){
   if [ -z "$motor" ] && [ "$tipo" = pkcs12 ] && [ -t 0 ] \
      && [ -n "$(bin_gpu 2>/dev/null)" ]; then
     local mp
-    mp=$(preguntar 'Motor: 1) CPU 2) GPU (PKCS#12)' 1) || mp=1
+    mp=$({ local _i18n_text=; t _i18n_text bash.probar_clave_diccionario.engine_cpu_gpu 'Motor: 1) CPU 2) GPU (PKCS#12)'; preguntar "$_i18n_text" 1; }) || mp=1
     [ "$mp" = 2 ] && motor=gpu || motor=cpu
   fi
   if [ "$motor" = gpu ]; then
     local bing
-    bing=$(bin_gpu) || { err 'motor GPU no disponible'; return 2; }
+    bing=$(bin_gpu) || { { local _i18n_text=; t _i18n_text bash.probar_clave_diccionario.gpu_engine_available 'motor GPU no disponible'; err "$_i18n_text"; }; return 2; }
     "$bing" --ruta "$ruta" --comprobar >/dev/null 2>&1 || {
-      err 'este fichero no es compatible con la GPU (PBMAC1, sin MAC u otro digest); usa el motor CPU'
+      { local _i18n_text=; t _i18n_text bash.probar_clave_diccionario.file_compatible_gpu 'este fichero no es compatible con la GPU (PBMAC1, sin MAC u otro digest); usa el motor CPU'; err "$_i18n_text"; }
       return 2; }
   fi
   local motor_flag=
@@ -2761,7 +2712,7 @@ probar_clave_diccionario(){
     local -a todas=()
     while IFS= read -r f; do todas+=("$WL_DIR/$f"); done < <(
       find "$WL_DIR" -maxdepth 1 -type f -name '*.txt' -printf '%f\n' 2>/dev/null | sort)
-    if [ "${#todas[@]}" -eq 0 ]; then err "no hay wordlists en $WL_DIR"; return 0; fi
+    if [ "${#todas[@]}" -eq 0 ]; then { local _i18n_text=; t _i18n_text bash.preguntar_wordlist.wordlists 'no hay wordlists en {wl_dir}' wl_dir "$WL_DIR"; err "$_i18n_text"; }; return 0; fi
     j=0; k=0; desde=0
     if [ -n "$ultima" ]; then
       for ((j=0; j<${#todas[@]}; j++)); do
@@ -2769,15 +2720,15 @@ probar_clave_diccionario(){
         [ -n "$k" ] && break
       done
       if [ "$j" -ge "${#todas[@]}" ]; then
-        err 'la última palabra no está en ninguna lista; no se puede reanudar'
+        { local _i18n_text=; t _i18n_text bash.probar_clave_diccionario.last_word_any 'la última palabra no está en ninguna lista; no se puede reanudar'; err "$_i18n_text"; }
         return 2
       fi
       desde=0
       for ((f=0; f<j; f++)); do desde=$((desde + $(wc -l < "${todas[$f]}"))); done
       desde=$((desde + k))
-      info "Reanudando tras la lista $((j+1))/${#todas[@]} línea $k (índice global $desde)"
+      { local _i18n_text=; t _i18n_text bash.probar_clave_diccionario.resuming_after_list 'Reanudando tras la lista {j1}/{todas} línea {k} (índice global {desde})' j1 "$((j+1))" todas "${#todas[@]}" k "$k" desde "$desde"; info "$_i18n_text"; }
     fi
-    info "Diccionario contra $(basename -- "$ruta"): ${#todas[@]} listas concatenadas de $WL_DIR · límite $CERT_MAX_INTENTOS intentos"
+    { local _i18n_text=; t _i18n_text bash.probar_clave_diccionario.dictionary_against_concatenated 'Diccionario contra {basenameruta}: {todas} listas concatenadas de {wl_dir} · límite {cert_max_intentos} intentos' basenameruta "$(basename -- "$ruta")" todas "${#todas[@]}" wl_dir "$WL_DIR" cert_max_intentos "$CERT_MAX_INTENTOS"; info "$_i18n_text"; }
     # sustitución de procesos: si bucle_cert halla pronto, el cat muere por
     # SIGPIPE sin contaminar el código de salida (pipefail)
     if [ "$motor" = gpu ]; then
@@ -2797,16 +2748,16 @@ probar_clave_diccionario(){
   fi
   [[ "$wl" = /* ]] || wl="$PWD/$wl"
   if [ ! -f "$wl" ] || [ ! -r "$wl" ]; then
-    err 'La wordlist no existe o no se puede leer'
+    { local _i18n_text=; t _i18n_text bash.probar_clave_diccionario.wordlist_exist_cannot 'La wordlist no existe o no se puede leer'; err "$_i18n_text"; }
     return 0
   fi
   desde=0
   if [ -n "$ultima" ]; then
     desde=$(grep -n -F -x -m1 -- "$ultima" "$wl" | cut -d: -f1)
-    [ -n "$desde" ] || { err 'la última palabra no está en la wordlist; no se puede reanudar'; return 2; }
-    info "Reanudando tras la línea $desde de $(basename -- "$wl")"
+    [ -n "$desde" ] || { { local _i18n_text=; t _i18n_text bash.probar_clave_diccionario.last_word_wordlist 'la última palabra no está en la wordlist; no se puede reanudar'; err "$_i18n_text"; }; return 2; }
+    { local _i18n_text=; t _i18n_text bash.probar_clave_diccionario.resuming_after_line 'Reanudando tras la línea {desde} de {basenamewl}' desde "$desde" basenamewl "$(basename -- "$wl")"; info "$_i18n_text"; }
   fi
-  info "Diccionario contra $(basename -- "$ruta"): límite $CERT_MAX_INTENTOS intentos"
+  { local _i18n_text=; t _i18n_text bash.probar_clave_diccionario.dictionary_against_limit 'Diccionario contra {basenameruta}: límite {cert_max_intentos} intentos' basenameruta "$(basename -- "$ruta")" cert_max_intentos "$CERT_MAX_INTENTOS"; info "$_i18n_text"; }
   if [ "$motor" = gpu ]; then
     # el binario salta las líneas él mismo (--desde), mismo índice de línea
     bucle_cert_gpu_wl "$ruta" "$wl" "$desde"
@@ -2823,8 +2774,8 @@ probar_clave_diccionario(){
 preguntar_juego_bruta(){
   # define CS_BF y LONG_BF (compartido por fuerza bruta CPU y GPU)
   local conjunto
-  printf 'Juegos de caracteres (fuerza bruta acotada):\n  1) dígitos (0-9)\n  2) minúsculas (a-z)\n  3) minúsculas + dígitos\n  4) mayúsculas (A-Z)\n  5) mayúsculas + dígitos\n  6) mayúsculas + minúsculas\n  7) mayúsculas + minúsculas + dígitos\n  8) mayúsculas + minúsculas + dígitos + símbolos\n'
-  conjunto=$(preguntar 'Juego' 2) || return 1
+  { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d= _i18n_text_e= _i18n_text_f= _i18n_text_g= _i18n_text_h= _i18n_text_i=; t _i18n_text_a bash.preguntar_juego_bruta.character_sets_bounded 'Juegos de caracteres (fuerza bruta acotada):'; t _i18n_text_b bash.preguntar_juego_bruta.digits 'dígitos (0-9)'; t _i18n_text_c bash.preguntar_juego_bruta.lowercase_z 'minúsculas (a-z)'; t _i18n_text_d bash.preguntar_juego_bruta.lowercase_digits 'minúsculas + dígitos'; t _i18n_text_e bash.preguntar_juego_bruta.uppercase_z 'mayúsculas (A-Z)'; t _i18n_text_f bash.preguntar_juego_bruta.uppercase_digits 'mayúsculas + dígitos'; t _i18n_text_g bash.preguntar_juego_bruta.uppercase_lowercase 'mayúsculas + minúsculas'; t _i18n_text_h bash.preguntar_juego_bruta.uppercase_lowercase_digits 'mayúsculas + minúsculas + dígitos'; t _i18n_text_i bash.preguntar_juego_bruta.uppercase_lowercase_digits_symbols 'mayúsculas + minúsculas + dígitos + símbolos'; printf '%s\n  1) %s\n  2) %s\n  3) %s\n  4) %s\n  5) %s\n  6) %s\n  7) %s\n  8) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d" "$_i18n_text_e" "$_i18n_text_f" "$_i18n_text_g" "$_i18n_text_h" "$_i18n_text_i"; }
+  conjunto=$({ local _i18n_text=; t _i18n_text cert.brute_force.charset_prompt Juego; preguntar "$_i18n_text" 2; }) || return 1
   case $conjunto in
     1) CS_BF='0123456789';;
     2) CS_BF='abcdefghijklmnopqrstuvwxyz';;
@@ -2834,10 +2785,10 @@ preguntar_juego_bruta(){
     6) CS_BF='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';;
     7) CS_BF='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';;
     8) CS_BF='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 !"#$%&()*+,-./:;<=>?@[]^_{|}~';;
-    *) err 'juego desconocido'; return 1;;
+    *) { local _i18n_text=; t _i18n_text bash.preguntar_juego_bruta.unknown_game 'juego desconocido'; err "$_i18n_text"; }; return 1;;
   esac
-  LONG_BF=$(preguntar 'Longitud máxima (1-24)' 4) || return 1
-  if ! [[ "$LONG_BF" =~ ^([1-9]|1[0-9]|2[0-4])$ ]]; then err 'longitud entre 1 y 24'; return 1; fi
+  LONG_BF=$({ local _i18n_text=; t _i18n_text bash.preguntar_juego_bruta.maximum_length 'Longitud máxima (1-24)'; preguntar "$_i18n_text" 4; }) || return 1
+  if ! [[ "$LONG_BF" =~ ^([1-9]|1[0-9]|2[0-4])$ ]]; then { local _i18n_text=; t _i18n_text bash.preguntar_juego_bruta.length_between 'longitud entre 1 y 24'; err "$_i18n_text"; }; return 1; fi
 }
 
 probar_clave_bruta(){
@@ -2858,16 +2809,16 @@ k = int(sys.argv[1])
 print(f"{k:.2e}" if k >= 10**9 else f"{k:,}")
 PY
 )
-  info "Espacio de búsqueda: $espacio_txt candidatos (longitudes 1-$longitud)"
+  { local _i18n_text=; t _i18n_text bash.probar_clave_bruta.search_space_candidates 'Espacio de búsqueda: {espacio_txt} candidatos (longitudes 1-{longitud})' espacio_txt "$espacio_txt" longitud "$longitud"; info "$_i18n_text"; }
   # bash -gt desborda int64 con espacios de 10^19+; la comparación va en Python
   if [ "$CERT_MAX_INTENTOS" != 0 ] && python3 -c 'import sys; sys.exit(0 if int(sys.argv[1]) > int(sys.argv[2]) else 1)' \
        "$espacio" "$CERT_MAX_INTENTOS"; then
-    aviso "Se cortará en $CERT_MAX_INTENTOS intentos (ajusta con AUDITOR_CERT_MAX)"
+    { local _i18n_text=; t _i18n_text bash.probar_clave_bruta.cut_off_attempts 'Se cortará en {cert_max_intentos} intentos (ajusta con AUDITOR_CERT_MAX)' cert_max_intentos "$CERT_MAX_INTENTOS"; aviso "$_i18n_text"; }
   fi
   if [ -n "$ultima" ]; then
     desde=$(_decode_idx_bf "$cs" "$longitud" "$ultima") \
-      || { err 'la última palabra no pertenece a este espacio; no se puede reanudar'; return 2; }
-    info "Reanudando tras el candidato $desde"
+      || { { local _i18n_text=; t _i18n_text bash.probar_clave_bruta.last_word_belong 'la última palabra no pertenece a este espacio; no se puede reanudar'; err "$_i18n_text"; }; return 2; }
+    { local _i18n_text=; t _i18n_text bash.probar_clave_bruta.resuming_after_candidate 'Reanudando tras el candidato {desde}' desde "$desde"; info "$_i18n_text"; }
   fi
   python3 - "$cs" "$longitud" "$CERT_MAX_INTENTOS" "$desde" <<'PY' | bucle_cert "$tipo" "$ruta" "$desde"
 import itertools, sys
@@ -2915,7 +2866,7 @@ bin_gpu(){
     local gfx out="$home/.cache/kit-auditoria-claves/pkcs12_bf"
     gfx=$(rocminfo 2>/dev/null | grep -oE 'gfx[0-9a-z]+' | head -1)
     mkdir -p "$home/.cache/kit-auditoria-claves"
-    info "compilando el motor GPU (una sola vez)…" 1>&2
+    { local _i18n_text=; t _i18n_text bash.bin_gpu.compiling_gpu_engine 'compilando el motor GPU (una sola vez)…'; info "$_i18n_text" 1; }>&2
     if hipcc -O2 ${gfx:+--offload-arch=$gfx} -Wl,-rpath,/opt/rocm/lib \
          -o "$out" "$hip" 2>"$out.compile.log"; then
       bin=$out
@@ -2923,13 +2874,13 @@ bin_gpu(){
       [ -n "${SUDO_UID:-}" ] && chown "$SUDO_UID":"${SUDO_GID:-$SUDO_UID}" \
         "$out" "$out.compile.log" 2>/dev/null
     else
-      aviso 'la compilación del motor GPU falló; usa la fuerza bruta de CPU (opción 3)' 1>&2
+      { local _i18n_text=; t _i18n_text bash.bin_gpu.gpu_engine_build 'la compilación del motor GPU falló; usa la fuerza bruta de CPU (opción 3)'; aviso "$_i18n_text" 1; }>&2
       tail -2 "$out.compile.log" >&2
       return 1
     fi
   fi
   if [ -z "$bin" ]; then
-    aviso 'motor GPU no disponible (hipcc/ROCm ausentes); usa la fuerza bruta de CPU (opción 3)' 1>&2
+    { local _i18n_text=; t _i18n_text bash.bin_gpu.gpu_engine_available 'motor GPU no disponible (hipcc/ROCm ausentes); usa la fuerza bruta de CPU (opción 3)'; aviso "$_i18n_text" 1; }>&2
     return 1
   fi
   printf '%s' "$bin"
@@ -2942,16 +2893,16 @@ probar_clave_gpu(){
   # longitud ya resueltas por la CLI (sin ellas se pregunta en el menú).
   local tipo=$1 ruta=$2 bin dnifmt=${3:-} ultima=${4:-} cs=${5:-} longitud=${6:-} desde=0 rf rc j
   if [ "$tipo" != "pkcs12" ]; then
-    err 'la ruta GPU sólo cubre PKCS#12 (.p12/.pfx); para los demás tipos usa la fuerza bruta de CPU'
+    { local _i18n_text=; t _i18n_text bash.probar_clave_gpu.route_gpu_covers 'la ruta GPU sólo cubre PKCS#12 (.p12/.pfx); para los demás tipos usa la fuerza bruta de CPU'; err "$_i18n_text"; }
     return 0
   fi
   bin=$(bin_gpu) || return 0
   local -a args=()
   if [ -n "$dnifmt" ]; then
-    _dni_fmt_num "$dnifmt" >/dev/null || { err "formato DNI inválido: $dnifmt"; return 2; }
+    _dni_fmt_num "$dnifmt" >/dev/null || { { local _i18n_text=; t _i18n_text bash.probar_clave_gpu.invalid_dni_format 'formato DNI inválido: {dnifmt}' dnifmt "$dnifmt"; err "$_i18n_text"; }; return 2; }
     args+=(--dni "$dnifmt")
     if [ -n "$ultima" ]; then
-      desde=$(_dni_desde "$ultima") || { err 'la última palabra no es un DNI válido; no se puede reanudar'; return 2; }
+      desde=$(_dni_desde "$ultima") || { { local _i18n_text=; t _i18n_text bash.probar_clave_gpu.last_word_valid 'la última palabra no es un DNI válido; no se puede reanudar'; err "$_i18n_text"; }; return 2; }
     fi
   else
     if [ -z "$cs" ] || [ -z "$longitud" ]; then
@@ -2961,10 +2912,10 @@ probar_clave_gpu(){
     args+=(--cs "$cs" --longitud "$longitud")
     if [ -n "$ultima" ]; then
       desde=$(_decode_idx_bf "$cs" "$longitud" "$ultima") \
-        || { err 'la última palabra no pertenece a este espacio; no se puede reanudar'; return 2; }
+        || { { local _i18n_text=; t _i18n_text bash.probar_clave_bruta.last_word_belong 'la última palabra no pertenece a este espacio; no se puede reanudar'; err "$_i18n_text"; }; return 2; }
     fi
   fi
-  [ "$desde" != 0 ] && info "Reanudando desde el índice $desde"
+  [ "$desde" != 0 ] && { local _i18n_text=; t _i18n_text bash.probar_clave_gpu.resuming_index 'Reanudando desde el índice {desde}' desde "$desde"; info "$_i18n_text"; }
   rf=$(mktemp)
   CERT_RESUME_FILE="$rf" "$bin" --ruta "$ruta" "${args[@]}" \
       --max "$CERT_MAX_INTENTOS" --desde "$desde"
@@ -2988,12 +2939,12 @@ probar_clave_dni_cpu(){
   # Espacio DNI (100 000 000 números, letra oficial n%23) en CPU. Mismo
   # orden de candidatos que el kernel GPU (--dni): índice global = número.
   local tipo=$1 ruta=$2 fmt=$3 ultima=${4:-} desde=0 rc f
-  f=$(_dni_fmt_num "$fmt") || { err "formato DNI inválido: $fmt"; return 2; }
+  f=$(_dni_fmt_num "$fmt") || { { local _i18n_text=; t _i18n_text bash.probar_clave_dni_cpu.invalid_dni_format 'formato DNI inválido: {fmt}' fmt "$fmt"; err "$_i18n_text"; }; return 2; }
   if [ -n "$ultima" ]; then
-    desde=$(_dni_desde "$ultima") || { err 'la última palabra no es un DNI válido; no se puede reanudar'; return 2; }
-    info "Reanudando desde el índice $desde"
+    desde=$(_dni_desde "$ultima") || { { local _i18n_text=; t _i18n_text bash.probar_clave_gpu.last_word_valid 'la última palabra no es un DNI válido; no se puede reanudar'; err "$_i18n_text"; }; return 2; }
+    { local _i18n_text=; t _i18n_text bash.probar_clave_gpu.resuming_index 'Reanudando desde el índice {desde}' desde "$desde"; info "$_i18n_text"; }
   fi
-  info "DNI contra $(basename -- "$ruta"): formato $fmt · espacio 100 000 000 candidatos · límite $CERT_MAX_INTENTOS intentos"
+  { local _i18n_text=; t _i18n_text bash.probar_clave_dni_cpu.dni_against_format 'DNI contra {basenameruta}: formato {fmt} · espacio 100 000 000 candidatos · límite {cert_max_intentos} intentos' basenameruta "$(basename -- "$ruta")" fmt "$fmt" cert_max_intentos "$CERT_MAX_INTENTOS"; info "$_i18n_text"; }
   # OJO: con `gen_dni | bucle_cert` el CERT_REANUDA se escribiría en el
   # subshell de la tubería y el hint final no lo vería; sustitución de
   # procesos para que bucle_cert corra en el shell principal.
@@ -3012,7 +2963,7 @@ probar_clave_hibrida(){
   local tipo=$1 ruta=$2 bin cs= longitud= total x gpu_d cpu_d pid_g pid_c rc_g= rc_c= rc
   local dnifmt=${3:-} cs_cli=${4:-} long_cli=${5:-} _hib_int=0
   if [ "$tipo" != "pkcs12" ]; then
-    err 'la ruta CPU+GPU sólo cubre PKCS#12 (.p12/.pfx); para los demás tipos usa la fuerza bruta de CPU'
+    { local _i18n_text=; t _i18n_text bash.probar_clave_hibrida.route_cpu_gpu 'la ruta CPU+GPU sólo cubre PKCS#12 (.p12/.pfx); para los demás tipos usa la fuerza bruta de CPU'; err "$_i18n_text"; }
     return 0
   fi
   bin=$(bin_gpu) || return 0
@@ -3038,7 +2989,7 @@ PY
   # x puede tener más dígitos que intmax (espacios >2^63): comparar como
   # cadena; x == 0 es el unico caso «demasiado pequeño para partirlo»
   if [ "$x" = "0" ]; then
-    aviso 'espacio demasiado pequeño para partirlo; usa la opción 3 o 4'
+    { local _i18n_text=; t _i18n_text bash.probar_clave_hibrida.space_small_split 'espacio demasiado pequeño para partirlo; usa la opción 3 o 4'; aviso "$_i18n_text"; }
     return 0
   fi
   # criba previa: si el fichero no es compatible con la GPU (PBMAC1, BER
@@ -3046,7 +2997,7 @@ PY
   # el 84 % sin probar y un «no hallada» engañoso
   local rc_g=
   if ! "$bin" --ruta "$ruta" --comprobar 2>/dev/null; then
-    aviso 'la GPU no es compatible con este fichero; la CPU recorrerá el espacio completo'
+    { local _i18n_text=; t _i18n_text bash.probar_clave_hibrida.gpu_compatible_file 'la GPU no es compatible con este fichero; la CPU recorrerá el espacio completo'; aviso "$_i18n_text"; }
     x=0; rc_g=2
   fi
   gpu_d=$(mktemp -d); cpu_d=$(mktemp -d)
@@ -3060,7 +3011,7 @@ PY
   set -m
   trap '_hib_int=1' INT
   if [ "$x" != "0" ]; then
-    info "partición: GPU candidatos 1..$x · CPU candidatos $x1..$total"
+    { local _i18n_text=; t _i18n_text bash.probar_clave_hibrida.partition_gpu_candidates 'partición: GPU candidatos 1..{x} · CPU candidatos {x1}..{total}' x "$x" x1 "$x1" total "$total"; info "$_i18n_text"; }
     if [ -n "$dnifmt" ]; then
       CERT_RESUME_FILE="$gpu_d/resume" "$bin" --ruta "$ruta" --dni "$dnifmt" \
           --max "$x" >"$gpu_d/out" 2>"$gpu_d/err" & pid_g=$!
@@ -3069,7 +3020,7 @@ PY
           --longitud "$longitud" --max "$x" >"$gpu_d/out" 2>"$gpu_d/err" & pid_g=$!
     fi
   else
-    info "CPU recorre el espacio completo 1..$total"
+    { local _i18n_text=; t _i18n_text bash.probar_clave_hibrida.cpu_runs_through 'CPU recorre el espacio completo 1..{total}' total "$total"; info "$_i18n_text"; }
   fi
   if [ -n "$dnifmt" ]; then
     gen_dni "$x" "$total" "$(_dni_fmt_num "$dnifmt")" | \
@@ -3107,7 +3058,7 @@ PY
   fi
   while :; do
     if [ "$_hib_int" = 1 ]; then
-      aviso 'interrumpido (Ctrl-C): deteniendo ambos motores…'
+      { local _i18n_text=; t _i18n_text bash.probar_clave_hibrida.interrupted_ctrl_c 'interrumpido (Ctrl-C): deteniendo ambos motores…'; aviso "$_i18n_text"; }
       break
     fi
     [ -n "$rc_g" ] || { kill -0 "$pid_g" 2>/dev/null || { wait "$pid_g"; rc_g=$?; }; }
@@ -3137,12 +3088,12 @@ PY
     local uv j2
     if [ -s "$gpu_d/resume" ]; then
       uv=$(head -n1 "$gpu_d/resume")
-      info "La GPU paró en '$uv': AUDITOR_CERT_MAX=$CERT_MAX_INTENTOS $SCRIPT_DIR/auditor_generico.sh --tipo cert-crack --modo brute-gpu --ruta '$ruta' ${dnifmt:+--dni-formato $dnifmt} --ultima-palabra '$uv'"
+      { local _i18n_text=; t _i18n_text cert.resume.gpu_stopped 'La GPU paró en'; info "$_i18n_text '$uv': AUDITOR_CERT_MAX=$CERT_MAX_INTENTOS $SCRIPT_DIR/auditor_generico.sh --tipo cert-crack --modo brute-gpu --ruta '$ruta' ${dnifmt:+--dni-formato $dnifmt} --ultima-palabra '$uv'"; }
     fi
     if [ -s "$cpu_d/resume" ]; then
       uv=$(head -n1 "$cpu_d/resume")
       j2=$(_cs_a_juego "$cs")
-      info "La CPU paró en '$uv': AUDITOR_CERT_MAX=$CERT_MAX_INTENTOS $SCRIPT_DIR/auditor_generico.sh --tipo cert-crack --modo brute-cpu --ruta '$ruta' ${dnifmt:+--dni-formato $dnifmt}${j2:+ --juego $j2 --longitud $longitud} --ultima-palabra '$uv'"
+      { local _i18n_text=; t _i18n_text cert.resume.cpu_stopped 'La CPU paró en'; info "$_i18n_text '$uv': AUDITOR_CERT_MAX=$CERT_MAX_INTENTOS $SCRIPT_DIR/auditor_generico.sh --tipo cert-crack --modo brute-cpu --ruta '$ruta' ${dnifmt:+--dni-formato $dnifmt}${j2:+ --juego $j2 --longitud $longitud} --ultima-palabra '$uv'"; }
     fi
     rm -rf "$gpu_d" "$cpu_d"
     return 130
@@ -3154,8 +3105,8 @@ PY
     rc=0
   else
     cat "$gpu_d/err" "$cpu_d/err" >&2
-    [ "$rc_g" = 2 ] && [ "$rc_c" != 2 ] && [ "$x" -gt 0 ] && aviso 'el rango GPU quedó sin probar (fichero o GPU no compatible): resultado parcial'
-    [ "$rc_c" = 2 ] && [ "$rc_g" != 2 ] && aviso 'el rango CPU quedó sin probar: resultado parcial'
+    [ "$rc_g" = 2 ] && [ "$rc_c" != 2 ] && [ "$x" -gt 0 ] && { local _i18n_text=; t _i18n_text bash.probar_clave_hibrida.range_gpu_left 'el rango GPU quedó sin probar (fichero o GPU no compatible): resultado parcial'; aviso "$_i18n_text"; }
+    [ "$rc_c" = 2 ] && [ "$rc_g" != 2 ] && { local _i18n_text=; t _i18n_text bash.probar_clave_hibrida.cpu_range_left 'el rango CPU quedó sin probar: resultado parcial'; aviso "$_i18n_text"; }
     if [ "$rc_g" = 2 ] && [ "$rc_c" = 2 ]; then rc=2; else rc=1; fi
   fi
   rm -rf "$gpu_d" "$cpu_d"
@@ -3165,27 +3116,27 @@ PY
 probar_clave_dni(){
   # submenú DNI: formato del candidato y motor
   local tipo=$1 ruta=$2 fmt motor
-  printf 'Formato del DNI (letra oficial = tabla[n%%23]):\n  1) 00000000T\n  2) 00000000t\n  3) 00000000-T\n  4) 00000000-t\n'
-  fmt=$(preguntar 'Formato' 1) || return 0
+  { local _i18n_text_a=; t _i18n_text_a bash.probar_clave_dni.dni_format_official 'Formato del DNI (letra oficial = tabla[n%23]):'; printf '%s\n  1) 00000000T\n  2) 00000000t\n  3) 00000000-T\n  4) 00000000-t\n' "$_i18n_text_a"; }
+  fmt=$({ local _i18n_text=; t _i18n_text bash.probar_clave_dni.format Formato; preguntar "$_i18n_text" 1; }) || return 0
   case $fmt in
     1) fmt=mayus;; 2) fmt=min;; 3) fmt=guion-mayus;; 4) fmt=guion-min;;
-    *) err 'formato desconocido'; return 0;;
+    *) { local _i18n_text=; t _i18n_text bash.probar_clave_dni.unknown_format 'formato desconocido'; err "$_i18n_text"; }; return 0;;
   esac
-  motor=$(preguntar 'Motor: 1) CPU 2) GPU (PKCS#12) 3) CPU+GPU (PKCS#12)' 1) || return 0
+  motor=$({ local _i18n_text=; t _i18n_text bash.probar_clave_dni.engine_cpu_gpu 'Motor: 1) CPU 2) GPU (PKCS#12) 3) CPU+GPU (PKCS#12)'; preguntar "$_i18n_text" 1; }) || return 0
   case $motor in
     1) probar_clave_dni_cpu "$tipo" "$ruta" "$fmt";;
     2) probar_clave_gpu "$tipo" "$ruta" "$fmt";;
     3) probar_clave_hibrida "$tipo" "$ruta" "$fmt";;
-    *) err 'motor desconocido';;
+    *) { local _i18n_text=; t _i18n_text bash.probar_clave_dni.unknown_engine 'motor desconocido'; err "$_i18n_text"; };;
   esac
 }
 
 menu_metodo_cert(){
   local tipo=$1 ruta=$2 opcion
   while true; do
-    printf '\n=== Método · %s (%s) ===\n' "$(basename -- "$ruta")" "$(cert_desc_tipo "$tipo")"
-    printf '  1) Introducir la contraseña manualmente\n  2) Diccionario / wordlist\n  3) Fuerza bruta (acotada)\n  4) Fuerza bruta por GPU (PKCS#12)\n  5) Fuerza bruta CPU+GPU (particionada, PKCS#12)\n  6) Fuerza bruta DNI (00000000T y variantes)\n  0) Volver\n'
-    opcion=$(preguntar 'Método' 0)
+    { local _i18n_text_a= _i18n_field_value= _i18n_field_detail=; printf -v _i18n_field_value %s "$(basename -- "$ruta")"; printf -v _i18n_field_detail %s "$(cert_desc_tipo "$tipo")"; t _i18n_text_a menu.metodo_cert.method 'Método'; printf '\n=== %s · %s (%s) ===\n' "$_i18n_text_a" "$_i18n_field_value" "$_i18n_field_detail"; }
+    { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d= _i18n_text_e= _i18n_text_f= _i18n_text_g=; t _i18n_text_a menu.metodo_cert.enter_password_manually 'Introducir la contraseña manualmente'; t _i18n_text_b menu.metodo_cert.dictionary_wordlist 'Diccionario / wordlist'; t _i18n_text_c menu.metodo_cert.brute_force_limited 'Fuerza bruta (acotada)'; t _i18n_text_d menu.metodo_cert.brute_force_gpu 'Fuerza bruta por GPU (PKCS#12)'; t _i18n_text_e menu.metodo_cert.brute_force_cpu 'Fuerza bruta CPU+GPU (particionada, PKCS#12)'; t _i18n_text_f menu.metodo_cert.brute_force_dni 'Fuerza bruta DNI (00000000T y variantes)'; t _i18n_text_g menu.tarjeta_wifi.return Volver; printf '  1) %s\n  2) %s\n  3) %s\n  4) %s\n  5) %s\n  6) %s\n  0) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d" "$_i18n_text_e" "$_i18n_text_f" "$_i18n_text_g"; }
+    opcion=$({ local _i18n_text=; t _i18n_text menu.metodo_cert.method 'Método'; preguntar "$_i18n_text" 0; })
     case $opcion in
       0) return 0;;
       1) probar_clave_manual "$tipo" "$ruta";;
@@ -3194,35 +3145,40 @@ menu_metodo_cert(){
       4) probar_clave_gpu "$tipo" "$ruta";;
       5) probar_clave_hibrida "$tipo" "$ruta";;
       6) probar_clave_dni "$tipo" "$ruta";;
-      *) err "opción desconocida: $opcion";;
+      *) { local _i18n_text=; t _i18n_text menu.tarjeta_wifi.unknown_option 'opción desconocida: {opcion}' opcion "$opcion"; err "$_i18n_text"; };;
     esac
   done
 }
 
 menu_certificados(){
-  local -a nombres=('PKCS#12 (.p12 / .pfx)' 'Certificado X.509 en PEM (.cer/.crt/.pem)'
-    'Certificado X.509 en DER (.cer/.crt)' 'PKCS#7/CMS cifrado con contraseña (.p7b/.p7c/.p7m)'
-    'Clave privada cifrada en PEM (PKCS#8 o RSA/EC tradicional)'
-    'Clave privada OpenSSH con passphrase' 'Java KeyStore (.jks)')
+  local _i18n_label_a= _i18n_label_b= _i18n_label_c= _i18n_label_d= _i18n_label_e= _i18n_label_f= _i18n_label_g=
+  t _i18n_label_a bash.cert_desc_tipo.pkcs_p12_pfx 'PKCS#12 (.p12 / .pfx)'
+  t _i18n_label_b menu.certificados.x_certificate_pem 'Certificado X.509 en PEM (.cer/.crt/.pem)'
+  t _i18n_label_c menu.certificados.x_certificate_der 'Certificado X.509 en DER (.cer/.crt)'
+  t _i18n_label_d menu.certificados.pkcs_cms_password 'PKCS#7/CMS cifrado con contraseña (.p7b/.p7c/.p7m)'
+  t _i18n_label_e menu.certificados.pem_encrypted_private 'Clave privada cifrada en PEM (PKCS#8 o RSA/EC tradicional)'
+  t _i18n_label_f menu.certificados.openssh_private_key 'Clave privada OpenSSH con passphrase'
+  t _i18n_label_g bash.cert_desc_tipo.java_keystore_jks 'Java KeyStore (.jks)'
+  local -a nombres=("$_i18n_label_a" "$_i18n_label_b" "$_i18n_label_c" "$_i18n_label_d" "$_i18n_label_e" "$_i18n_label_f" "$_i18n_label_g")
   local -a ids=(pkcs12 x509_pem x509_der pkcs7 pemkey openssh jks)
   local opcion tipo ruta detectado rc i
   if ! command -v openssl >/dev/null 2>&1; then
-    err 'Esta opción requiere OpenSSL'
+    { local _i18n_text=; t _i18n_text menu.certificados.option_requires_openssl 'Esta opción requiere OpenSSL'; err "$_i18n_text"; }
     return 0
   fi
   while true; do
-    printf '\n=== Certificados y claves cifradas ===\n'
+    { local _i18n_text_a=; t _i18n_text_a menu.certificados.certificates_encrypted_keys 'Certificados y claves cifradas'; printf '\n=== %s ===\n' "$_i18n_text_a"; }
     for ((i=0; i<${#nombres[@]}; i++)); do printf '  %d) %s\n' "$((i+1))" "${nombres[$i]}"; done
-    printf '  0) Volver\n'
-    opcion=$(preguntar 'Tipo' 0)
+    { local _i18n_text_a=; t _i18n_text_a menu.tarjeta_wifi.return Volver; printf '  0) %s\n' "$_i18n_text_a"; }
+    opcion=$({ local _i18n_text=; t _i18n_text menu.certificados.type Tipo; preguntar "$_i18n_text" 0; })
     [ "$opcion" = 0 ] && return 0
     if ! [[ "$opcion" =~ ^[1-9][0-9]*$ ]] || [ "$opcion" -gt "${#ids[@]}" ]; then
-      err "opción desconocida: $opcion"
+      { local _i18n_text=; t _i18n_text menu.tarjeta_wifi.unknown_option 'opción desconocida: {opcion}' opcion "$opcion"; err "$_i18n_text"; }
       continue
     fi
     tipo="${ids[$((opcion-1))]}"
     rc=0
-    ruta=$(preguntar "Ruta del fichero ($(cert_desc_tipo "$tipo"))" '') || rc=$?
+    ruta=$({ local _i18n_text=; t _i18n_text menu.certificados.file_path 'Ruta del fichero ({cert_desc_tipotipo})' cert_desc_tipotipo "$(cert_desc_tipo "$tipo")"; preguntar "$_i18n_text" ''; }) || rc=$?
     [ "$rc" -eq 0 ] || continue
     [ -n "$ruta" ] || continue
     rc=0
@@ -3230,16 +3186,16 @@ menu_certificados(){
     [ "$rc" -eq 0 ] || continue
     [[ "$ruta" = /* ]] || ruta="$PWD/$ruta"
     if [ ! -f "$ruta" ] || [ ! -r "$ruta" ]; then
-      err 'El fichero no existe o no se puede leer'
+      { local _i18n_text=; t _i18n_text menu.certificados.file_exist_cannot 'El fichero no existe o no se puede leer'; err "$_i18n_text"; }
       continue
     fi
     if [ "$DRY" -eq 1 ]; then
-      info "Simulación: se comprobarían contraseñas contra $ruta"
+      { local _i18n_text=; t _i18n_text menu.certificados.simulation_passwords_would 'Simulación: se comprobarían contraseñas contra {ruta}' ruta "$ruta"; info "$_i18n_text"; }
       continue
     fi
     detectado=$(cert_detectar "$ruta")
     if [ "$detectado" != "$tipo" ] && [ "$detectado" != unknown ]; then
-      aviso "El fichero tiene pinta de $(cert_desc_tipo "$detectado"): se verificará como tal"
+      { local _i18n_text=; t _i18n_text menu.certificados.file_looks_like 'El fichero tiene pinta de {cert_desc_tipodetectado}: se verificará como tal' cert_desc_tipodetectado "$(cert_desc_tipo "$detectado")"; aviso "$_i18n_text"; }
       tipo="$detectado"
     fi
     if ! cert_analizar "$tipo" "$ruta"; then continue; fi
@@ -3248,24 +3204,30 @@ menu_certificados(){
 }
 
 menu_ficheros(){
-  local -a nombres=('Fichero cifrado (rar/zip/7z/pdf/keepass)' 'Office / Excel' 'Hash suelto'
-           'Formato propio con verificador externo' 'ZIP ZipCrypto: texto conocido'
-           'PDF: permisos y clave de apertura' 'Máscaras largas reanudables')
+  local _i18n_label_a= _i18n_label_b= _i18n_label_c= _i18n_label_d= _i18n_label_e= _i18n_label_f= _i18n_label_g=
+  t _i18n_label_a menu.ficheros.encrypted_file_rar 'Fichero cifrado (rar/zip/7z/pdf/keepass)'
+  t _i18n_label_b menu.ficheros.office_excel 'Office / Excel'
+  t _i18n_label_c menu.ficheros.loose_hash 'Hash suelto'
+  t _i18n_label_d menu.ficheros.own_format_external 'Formato propio con verificador externo'
+  t _i18n_label_e menu.ficheros.zip_zipcrypto_known 'ZIP ZipCrypto: texto conocido'
+  t _i18n_label_f menu.ficheros.pdf_permissions_opening 'PDF: permisos y clave de apertura'
+  t _i18n_label_g menu.ficheros.renewable_long_masks 'Máscaras largas reanudables'
+  local -a nombres=("$_i18n_label_a" "$_i18n_label_b" "$_i18n_label_c" "$_i18n_label_d" "$_i18n_label_e" "$_i18n_label_f" "$_i18n_label_g")
   local -a ids=(1 2 4 5 8 9 22)
   local opcion
   while true; do
-    printf '\n=== Auditoría de ficheros ===\n'
+    { local _i18n_text_a=; t _i18n_text_a menu.ficheros.file_audit 'Auditoría de ficheros'; printf '\n=== %s ===\n' "$_i18n_text_a"; }
     local i
     for ((i=0; i<${#nombres[@]}; i++)); do printf '  %d) %s\n' "$((i+1))" "${nombres[$i]}"; done
-    printf '  %d) Certificados y claves cifradas: comprobar contraseña (.p12/.pfx, .cer, .p7b, PEM, OpenSSH, .jks)\n  0) Volver\n' "$((${#nombres[@]}+1))"
-    opcion=$(preguntar 'Auditoría' 0)
+    { local _i18n_text_a= _i18n_text_b= _i18n_field_value=; printf -v _i18n_field_value %d "$((${#nombres[@]}+1))"; t _i18n_text_a menu.ficheros.certificates_encrypted_keys 'Certificados y claves cifradas: comprobar contraseña (.p12/.pfx, .cer, .p7b, PEM, OpenSSH, .jks)'; t _i18n_text_b menu.tarjeta_wifi.return Volver; printf '  %s) %s\n  0) %s\n' "$_i18n_field_value" "$_i18n_text_a" "$_i18n_text_b"; }
+    opcion=$({ local _i18n_text=; t _i18n_text menu.ficheros.audit 'Auditoría'; preguntar "$_i18n_text" 0; })
     [ "$opcion" = 0 ] && return 0
     if [ "$opcion" = "$((${#nombres[@]}+1))" ]; then
       ( set +x +a; menu_certificados )
     elif [[ "$opcion" =~ ^[1-9][0-9]*$ ]] && [ "$opcion" -le "${#ids[@]}" ]; then
       ejecutar_ronda "${ids[$((opcion-1))]}"
     else
-      err "opción desconocida: $opcion"
+      { local _i18n_text=; t _i18n_text menu.tarjeta_wifi.unknown_option 'opción desconocida: {opcion}' opcion "$opcion"; err "$_i18n_text"; }
     fi
   done
 }
@@ -3273,35 +3235,43 @@ menu_ficheros(){
 menu_php(){
   local opcion
   while true; do
-    printf '\n=== Auditoría Web · PHP ===\n'
-    printf '  1) Auditoría PHP: versión, CVE-2026-109618/109619, phpinfo, LFI php://filter\n  2) Checklist de exploits clásicos de PHP\n  3) php2shell: sonda de la primitiva CVE-2026-109618/109619 (vendor Masriyan)\n  4) Análisis estático de código PHP (fuentes propias)\n  0) Volver\n'
-    opcion=$(preguntar 'Opción' 0)
+    { local _i18n_text_a= _i18n_text_b=; t _i18n_text_a menu.php.web_audit 'Auditoría Web'; t _i18n_text_b menu.php.php PHP; printf '\n=== %s · %s ===\n' "$_i18n_text_a" "$_i18n_text_b"; }
+    { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d= _i18n_text_e=; t _i18n_text_a menu.php.php_audit_version 'Auditoría PHP: versión, CVE-2026-109618/109619, phpinfo, LFI php://filter'; t _i18n_text_b menu.php.checklist_classic_php 'Checklist de exploits clásicos de PHP'; t _i18n_text_c menu.php.php2shell_cve_primitive 'php2shell: sonda de la primitiva CVE-2026-109618/109619 (vendor Masriyan)'; t _i18n_text_d menu.php.static_analysis_php 'Análisis estático de código PHP (fuentes propias)'; t _i18n_text_e menu.tarjeta_wifi.return Volver; printf '  1) %s\n  2) %s\n  3) %s\n  4) %s\n  0) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d" "$_i18n_text_e"; }
+    opcion=$({ local _i18n_text=; t _i18n_text menu.tarjeta_wifi.option 'Opción'; preguntar "$_i18n_text" 0; })
     case "$opcion" in
       0) return 0;;
       1) ejecutar_ronda 40;;
       2) ejecutar_ronda 41;;
       3) ejecutar_ronda 45;;
       4) ejecutar_ronda 46;;
-      *) err "opción desconocida: $opcion";;
+      *) { local _i18n_text=; t _i18n_text menu.tarjeta_wifi.unknown_option 'opción desconocida: {opcion}' opcion "$opcion"; err "$_i18n_text"; };;
     esac
   done
 }
 
 menu_web(){
-  local -a nombres=('Acceso tipo WordPress' 'Autenticación HTTP Basic' 'SQLi booleana en formulario GET' 'PHP: apartado propio (auditoría y exploits clásicos)' 'Barrido OWASP rápido (cabeceras, XSS, SQLi, redirect, CRLF, XXE…)' 'Node2Shell: RCE por Brotli en Node.js (CVE-2026-111497)' 'LiteLLM 1.107.0: cadena de suministro (cook.pth/PRIVCOLLECT)')
+  local _i18n_label_a= _i18n_label_b= _i18n_label_c= _i18n_label_d= _i18n_label_e= _i18n_label_f= _i18n_label_g=
+  t _i18n_label_a menu.web.wordpress_type_access 'Acceso tipo WordPress'
+  t _i18n_label_b menu.web.http_basic_authentication 'Autenticación HTTP Basic'
+  t _i18n_label_c menu.web.sqli_boolean_get 'SQLi booleana en formulario GET'
+  t _i18n_label_d menu.web.php_own_section 'PHP: apartado propio (auditoría y exploits clásicos)'
+  t _i18n_label_e menu.web.fast_owasp_sweep 'Barrido OWASP rápido (cabeceras, XSS, SQLi, redirect, CRLF, XXE…)'
+  t _i18n_label_f menu.web.node2shell_rce_brotli 'Node2Shell: RCE por Brotli en Node.js (CVE-2026-111497)'
+  t _i18n_label_g menu.web.litellm_supply_chain 'LiteLLM 1.107.0: cadena de suministro (cook.pth/PRIVCOLLECT)'
+  local -a nombres=("$_i18n_label_a" "$_i18n_label_b" "$_i18n_label_c" "$_i18n_label_d" "$_i18n_label_e" "$_i18n_label_f" "$_i18n_label_g")
   local -a ids=(10 17 11 menu_php 47 48 49)
   local opcion i
   while true; do
-    printf '\n=== Auditoría Web ===\n'
+    { local _i18n_text_a=; t _i18n_text_a menu.php.web_audit 'Auditoría Web'; printf '\n=== %s ===\n' "$_i18n_text_a"; }
     for ((i=0; i<${#nombres[@]}; i++)); do printf '  %d) %s\n' "$((i+1))" "${nombres[$i]}"; done
-    printf '  0) Volver\n'
-    opcion=$(preguntar 'Auditoría' 0)
+    { local _i18n_text_a=; t _i18n_text_a menu.tarjeta_wifi.return Volver; printf '  0) %s\n' "$_i18n_text_a"; }
+    opcion=$({ local _i18n_text=; t _i18n_text menu.ficheros.audit 'Auditoría'; preguntar "$_i18n_text" 0; })
     [ "$opcion" = 0 ] && return 0
     if [[ "$opcion" =~ ^[1-9][0-9]*$ ]] && [ "$opcion" -le "${#ids[@]}" ]; then
       if [ "${ids[$((opcion-1))]}" = menu_php ]; then menu_php
       else ejecutar_ronda "${ids[$((opcion-1))]}"; fi
     else
-      err "opción desconocida: $opcion"
+      { local _i18n_text=; t _i18n_text menu.tarjeta_wifi.unknown_option 'opción desconocida: {opcion}' opcion "$opcion"; err "$_i18n_text"; }
     fi
   done
 }
@@ -3309,11 +3279,11 @@ menu_web(){
 menu_osint_url(){
   # Otros → OSINT: análisis de URL (phishing). Delega en osint_url.sh.
   local url priv extra
-  url=$(preguntar 'URL o dominio a analizar (ej. https://bito.li/ELV2Z)' '') || return 0
+  url=$({ local _i18n_text=; t _i18n_text menu.osint_url.url_domain_analyze 'URL o dominio a analizar (ej. https://bito.li/ELV2Z)'; preguntar "$_i18n_text" ''; }) || return 0
   [ -n "$url" ] || return 0
-  priv=$(preguntar 'Privacidad: 1) directo 2) DNS cifrado (DoH) 3) Tor (el destino no ve tu IP)' 1) || priv=1
+  priv=$({ local _i18n_text=; t _i18n_text menu.osint_url.privacy_direct_dns 'Privacidad: 1) directo 2) DNS cifrado (DoH) 3) Tor (el destino no ve tu IP)'; preguntar "$_i18n_text" 1; }) || priv=1
   case "$priv" in 2) priv=doh;; 3) priv=tor;; *) priv=directo;; esac
-  extra=$(preguntar '¿Incluir ping y traceroute (más lento)? 1) sí 2) no' 2) || extra=2
+  extra=$({ local _i18n_text=; t _i18n_text menu.osint_url.include_ping_traceroute '¿Incluir ping y traceroute (más lento)? 1) sí 2) no'; preguntar "$_i18n_text" 2; }) || extra=2
   local -a args=()
   [ "$extra" = 1 ] && args=(--todo)
   bash "$SCRIPT_DIR/osint_url.sh" "$url" --privado "$priv" "${args[@]}"
@@ -3324,12 +3294,12 @@ menu_dni_utilidades(){
   # y generación aleatoria. CLI equivalente: --tipo dni-utils.
   local opcion valor salida rc
   while true; do
-    printf '\n=== Utilidades DNI ===\n  1) Comprobación de DNI\n  2) Generación aleatoria de DNI\n  0) Volver\n'
-    opcion=$(preguntar 'Utilidad' 0)
+    { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d=; t _i18n_text_a menu.dni_utilidades.dni_utilities 'Utilidades DNI'; t _i18n_text_b menu.dni_utilidades.dni_check 'Comprobación de DNI'; t _i18n_text_c menu.dni_utilidades.random_generation_dni 'Generación aleatoria de DNI'; t _i18n_text_d menu.tarjeta_wifi.return Volver; printf '\n=== %s ===\n  1) %s\n  2) %s\n  0) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d"; }
+    opcion=$({ local _i18n_text=; t _i18n_text menu.dni_utilidades.utility Utilidad; preguntar "$_i18n_text" 0; })
     case $opcion in
       0) return 0;;
       1)
-        valor=$(preguntar 'DNI (12345678Z, 12345678-Z, 12345678z, 12345678-z)' '')
+        valor=$({ local _i18n_text=; t _i18n_text menu.dni_utilidades.dni_z_z 'DNI (12345678Z, 12345678-Z, 12345678z, 12345678-z)'; preguntar "$_i18n_text" ''; })
         [ -z "$valor" ] && continue
         rc=0; salida=$(_dni_comprobar "$valor") || rc=$?
         case $rc in
@@ -3337,26 +3307,31 @@ menu_dni_utilidades(){
           1) err "$salida";;
           *) err "$salida";;
         esac;;
-      2) info "DNI aleatorio: $(_dni_aleatorio 1)";;
-      *) err "opción desconocida: $opcion";;
+      2) { local _i18n_text=; t _i18n_text menu.dni_utilidades.dni_random 'DNI aleatorio: {value}' value "$(_dni_aleatorio 1)"; info "$_i18n_text"; };;
+      *) { local _i18n_text=; t _i18n_text menu.tarjeta_wifi.unknown_option 'opción desconocida: {opcion}' opcion "$opcion"; err "$_i18n_text"; };;
     esac
   done
 }
 
 menu_otros(){
-  local -a nombres=('SSH: prueba de contraseña' 'FTP: prueba de contraseña'
-           'Buscar credenciales expuestas' 'Inventario WASM'
-           'MITM ARP' '*sshole: bypass sshd en Alpine/musl (CVE-2026-123158)'
-           'Utilidades: demo / variantes / tests'
-           'Java4Shell: auditoría local de JVM (CVE-2026-114938)')
+  local _i18n_label_a= _i18n_label_b= _i18n_label_c= _i18n_label_d= _i18n_label_e= _i18n_label_f= _i18n_label_g= _i18n_label_h=
+  t _i18n_label_a menu.otros.ssh_password_test 'SSH: prueba de contraseña'
+  t _i18n_label_b menu.otros.ftp_password_test 'FTP: prueba de contraseña'
+  t _i18n_label_c menu.otros.find_exposed_credentials 'Buscar credenciales expuestas'
+  t _i18n_label_d menu.otros.wasm_inventory 'Inventario WASM'
+  t _i18n_label_e menu.otros.mitm_arp 'MITM ARP'
+  t _i18n_label_f menu.otros.sshole_sshd_bypass '*sshole: bypass sshd en Alpine/musl (CVE-2026-123158)'
+  t _i18n_label_g menu.otros.utilities_demo_variants 'Utilidades: demo / variantes / tests'
+  t _i18n_label_h menu.otros.java4shell_jvm_local 'Java4Shell: auditoría local de JVM (CVE-2026-114938)'
+  local -a nombres=("$_i18n_label_a" "$_i18n_label_b" "$_i18n_label_c" "$_i18n_label_d" "$_i18n_label_e" "$_i18n_label_f" "$_i18n_label_g" "$_i18n_label_h")
   local -a ids=(15 24 16 12 18 50 23 51)
   local opcion i
   while true; do
-    printf '\n=== Otros ===\n'
+    { local _i18n_text_a=; t _i18n_text_a menu.otros.others Otros; printf '\n=== %s ===\n' "$_i18n_text_a"; }
     for ((i=0; i<${#nombres[@]}; i++)); do printf '  %d) %s\n' "$((i+1))" "${nombres[$i]}"; done
-    printf '  %d) Utilidades DNI (comprobación y aleatorio)\n' "$((${#nombres[@]}+1))"
-    printf '  %d) OSINT: análisis de URL / dominio (phishing)\n  0) Volver\n' "$((${#nombres[@]}+2))"
-    opcion=$(preguntar 'Auditoría' 0)
+    { local _i18n_text_a= _i18n_field_value=; printf -v _i18n_field_value %d "$((${#nombres[@]}+1))"; t _i18n_text_a menu.otros.dni_utilities_check 'Utilidades DNI (comprobación y aleatorio)'; printf '  %s) %s\n' "$_i18n_field_value" "$_i18n_text_a"; }
+    { local _i18n_text_a= _i18n_text_b= _i18n_field_value=; printf -v _i18n_field_value %d "$((${#nombres[@]}+2))"; t _i18n_text_a menu.otros.osint_url_domain 'OSINT: análisis de URL / dominio (phishing)'; t _i18n_text_b menu.tarjeta_wifi.return Volver; printf '  %s) %s\n  0) %s\n' "$_i18n_field_value" "$_i18n_text_a" "$_i18n_text_b"; }
+    opcion=$({ local _i18n_text=; t _i18n_text menu.ficheros.audit 'Auditoría'; preguntar "$_i18n_text" 0; })
     [ "$opcion" = 0 ] && return 0
     if [ "$opcion" = "$((${#nombres[@]}+1))" ]; then
       ( set +x +a; menu_dni_utilidades )
@@ -3365,7 +3340,7 @@ menu_otros(){
     elif [[ "$opcion" =~ ^[1-9][0-9]*$ ]] && [ "$opcion" -le "${#ids[@]}" ]; then
       ejecutar_ronda "${ids[$((opcion-1))]}"
     else
-      err "opción desconocida: $opcion"
+      { local _i18n_text=; t _i18n_text menu.tarjeta_wifi.unknown_option 'opción desconocida: {opcion}' opcion "$opcion"; err "$_i18n_text"; }
     fi
   done
 }
@@ -3387,10 +3362,10 @@ seleccionar_objetivo(){
   # diálogos GUI); con stdin pipeado o --yes manda la CLI. Se responde una vez
   # por sesión y aplica a todos los ataques de esta ejecución.
   if [ "$SI" -eq 0 ] && { [ -t 0 ] || [ "$UI" != consola ]; }; then
-    if confirmar "¿MOSTRAR la contraseña en pantalla cuando se encuentre? (cuidado si alguien mira la sesión)"; then
+    if { local _i18n_text=; t _i18n_text menu.main.show_password_screen '¿MOSTRAR la contraseña en pantalla cuando se encuentre? (cuidado si alguien mira la sesión)'; confirmar "$_i18n_text"; }; then
       MOSTRAR_SECRETOS=1
     fi
-    if confirmar "¿GUARDAR la contraseña hallada en el registro (resultado.txt y pot)? Sólo en entorno privado"; then
+    if { local _i18n_text=; t _i18n_text menu.main.save_password_found '¿GUARDAR la contraseña hallada en el registro (resultado.txt y pot)? Sólo en entorno privado'; confirmar "$_i18n_text"; }; then
       GUARDAR_SECRETOS=1
     fi
   fi
@@ -3436,23 +3411,23 @@ guia(){
     3) TIPO_ARG=wifi;;
     4) TIPO_ARG=hash;;
     5) TIPO_ARG=externo;;
-    *) err "opción de menú desconocida: $op"; exit 2;;
+    *) { local _i18n_text=; t _i18n_text bash.guia.unknown_menu_option 'opción de menú desconocida: {op}' op "$op"; err "$_i18n_text"; }; exit 2;;
   esac
-  RUTA=$(ruta_guiada "$(preguntar_ruta 'Ruta del fichero' '')") || RUTA=
+  RUTA=$(ruta_guiada "$({ local _i18n_text=; t _i18n_text bash.guia.file_path 'Ruta del fichero'; preguntar_ruta "$_i18n_text" ''; })") || RUTA=
   while [ -n "$RUTA" ] && { [ -z "$RUTA" ] || [ ! -f "$RUTA" ]; }; do
-    err "el fichero no existe"
-    RUTA=$(ruta_guiada "$(preguntar_ruta 'Ruta del fichero' '')") || RUTA=
+    { local _i18n_text=; t _i18n_text bash.guia.file_exist 'el fichero no existe'; err "$_i18n_text"; }
+    RUTA=$(ruta_guiada "$({ local _i18n_text=; t _i18n_text bash.guia.file_path 'Ruta del fichero'; preguntar_ruta "$_i18n_text" ''; })") || RUTA=
   done
-  [ -n "$RUTA" ] && [ -f "$RUTA" ] || { err "sin fichero que auditar"; exit 1; }
-  NIVEL=$(preguntar "Niveles (1, 1-3, 1-5)" "1-3")
-  MOTOR_ARG=$(preguntar "Motor (auto/hashcat/john)" "auto")
+  [ -n "$RUTA" ] && [ -f "$RUTA" ] || { { local _i18n_text=; t _i18n_text bash.guia.file_audit 'sin fichero que auditar'; err "$_i18n_text"; }; exit 1; }
+  NIVEL=$({ local _i18n_text=; t _i18n_text bash.guia.levels 'Niveles (1, 1-3, 1-5)'; preguntar "$_i18n_text" "1-3"; })
+  MOTOR_ARG=$({ local _i18n_text=; t _i18n_text bash.guia.engine_auto_hashcat 'Motor (auto/hashcat/john)'; preguntar "$_i18n_text" "auto"; })
   if [ "$TIPO_ARG" = externo ]; then
-    EXT_CMD=$(preguntar "Verificador (CMD con %P para la contraseña)" "") || EXT_CMD=
+    EXT_CMD=$({ local _i18n_text=; t _i18n_text bash.guia.verifier_cmd_p 'Verificador (CMD con %P para la contraseña)'; preguntar "$_i18n_text" ""; }) || EXT_CMD=
     while [ -z "$EXT_CMD" ]; do
-      err "hace falta un verificador"
-      EXT_CMD=$(preguntar "Verificador (CMD con %P)" "") || { EXT_CMD=; break; }
+      { local _i18n_text=; t _i18n_text bash.guia.verifier_needed 'hace falta un verificador'; err "$_i18n_text"; }
+      EXT_CMD=$({ local _i18n_text=; t _i18n_text cli.verifier.command_prompt 'Verificador (CMD con %P)'; preguntar "$_i18n_text" ""; }) || { EXT_CMD=; break; }
     done
-    [ -n "$EXT_CMD" ] || { err "sin verificador"; exit 1; }
+    [ -n "$EXT_CMD" ] || { { local _i18n_text=; t _i18n_text bash.guia.verifier 'sin verificador'; err "$_i18n_text"; }; exit 1; }
   fi
 }
 
@@ -3463,191 +3438,191 @@ guia_extra(){
     6|7)
       if [ "$opcion" = 6 ]; then
         tipo=wifi-wps-pin
-        parametros+=(--interfaz "$(preguntar_interfaz_mon 'Interfaz ya en modo monitor')")
+        parametros+=(--interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.interface_already_monitor 'Interfaz ya en modo monitor'; preguntar_interfaz_mon "$_i18n_text"; })")
       else
         tipo=wifi-pmkid
-        parametros+=(--interfaz "$(preguntar_interfaz_mon 'Interfaz ya en modo monitor (la necesita pmkid)')")
+        parametros+=(--interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.interface_already_monitor_mode 'Interfaz ya en modo monitor (la necesita pmkid)'; preguntar_interfaz_mon "$_i18n_text"; })")
       fi
       parametros+=(--bssid "$(preguntar_bssid)")
       parametros+=(--canal "$(preguntar_canal)")
       if [ "$opcion" = 6 ]; then
-        if confirmar '¿Pixie Dust (captura de nonces y crack offline, sin fuerza bruta)?'; then
+        if { local _i18n_text=; t _i18n_text bash.guia_extra.pixie_dust_offline '¿Pixie Dust (captura de nonces y crack offline, sin fuerza bruta)?'; confirmar "$_i18n_text"; }; then
           parametros+=(--pixie)
         else
-          parametros+=(--limite-intentos "$(preguntar 'Máximo de intentos PIN (1-50)' 3)")
+          parametros+=(--limite-intentos "$({ local _i18n_text=; t _i18n_text bash.guia_extra.maximum_attempts_pin 'Máximo de intentos PIN (1-50)'; preguntar "$_i18n_text" 3; })")
         fi
       else
-        parametros+=(--segundos "$(preguntar 'Duración en segundos (5-600)' 30)")
+        parametros+=(--segundos "$({ local _i18n_text=; t _i18n_text bash.guia_extra.duration_seconds 'Duración en segundos (5-600)'; preguntar "$_i18n_text" 30; })")
       fi;;
     8)
       tipo=zip-conocido
-      parametros+=("$(ruta_guiada "$(preguntar 'Ruta del ZIP' "$SCRIPT_DIR/ejemplos/extras/zipcrypto_demo.zip")")")
-      parametros+=(--entrada "$(preguntar 'Nombre de la entrada cifrada' texto_conocido.txt)")
-      parametros+=(--plano "$(ruta_guiada "$(preguntar 'Ruta del texto conocido' "$SCRIPT_DIR/ejemplos/extras/texto_conocido.txt")")");;
+      parametros+=("$(ruta_guiada "$({ local _i18n_text=; t _i18n_text bash.guia_extra.zip_path 'Ruta del ZIP'; preguntar "$_i18n_text" "$SCRIPT_DIR/ejemplos/extras/zipcrypto_demo.zip"; })")")
+      parametros+=(--entrada "$({ local _i18n_text=; t _i18n_text bash.guia_extra.encrypted_entry_name 'Nombre de la entrada cifrada'; preguntar "$_i18n_text" texto_conocido.txt; })")
+      parametros+=(--plano "$(ruta_guiada "$({ local _i18n_text=; t _i18n_text bash.guia_extra.known_text_path 'Ruta del texto conocido'; preguntar "$_i18n_text" "$SCRIPT_DIR/ejemplos/extras/texto_conocido.txt"; })")");;
     9)
       tipo=pdf-permisos
-      parametros+=("$(ruta_guiada "$(preguntar 'Ruta del PDF' "$SCRIPT_DIR/ejemplos/extras/pdf_restringido_demo.pdf")")");;
+      parametros+=("$(ruta_guiada "$({ local _i18n_text=; t _i18n_text bash.guia_extra.pdf_path 'Ruta del PDF'; preguntar "$_i18n_text" "$SCRIPT_DIR/ejemplos/extras/pdf_restringido_demo.pdf"; })")");;
     10)
       tipo=web-login
-      parametros+=(--url "$(preguntar 'URL de wp-login.php' http://127.0.0.1:8769/wp-login.php)")
-      parametros+=(--usuario "$(preguntar 'Usuario autorizado' demo)")
-      parametros+=(--wl "$(ruta_guiada "$(preguntar 'Lista de candidatos ficticios o autorizados' "$SCRIPT_DIR/ejemplos/candidatos_web_ficticios.txt")")")
-      parametros+=(--limite-intentos "$(preguntar 'Máximo de intentos (1-50)' 3)");;
+      parametros+=(--url "$({ local _i18n_text=; t _i18n_text bash.guia_extra.wp_login_php 'URL de wp-login.php'; preguntar "$_i18n_text" http://127.0.0.1:8769/wp-login.php; })")
+      parametros+=(--usuario "$({ local _i18n_text=; t _i18n_text bash.guia_extra.authorized_user 'Usuario autorizado'; preguntar "$_i18n_text" demo; })")
+      parametros+=(--wl "$(ruta_guiada "$({ local _i18n_text=; t _i18n_text bash.guia_extra.list_fictitious_authorized 'Lista de candidatos ficticios o autorizados'; preguntar "$_i18n_text" "$SCRIPT_DIR/ejemplos/candidatos_web_ficticios.txt"; })")")
+      parametros+=(--limite-intentos "$({ local _i18n_text=; t _i18n_text bash.guia_extra.maximum_attempts 'Máximo de intentos (1-50)'; preguntar "$_i18n_text" 3; })");;
     11)
       tipo=web-sqli
-      parametros+=(--url "$(preguntar 'URL del formulario GET' http://127.0.0.1:8769/buscar-vulnerable)")
-      parametros+=(--param "$(preguntar 'Nombre del parámetro' q)")
-      parametros+=(--valor "$(preguntar 'Valor base ficticio' libro_ficticio)")
-      parametros+=(--indicador "$(preguntar 'Texto que identifica el resultado' RESULTADO_FICTICIO)");;
+      parametros+=(--url "$({ local _i18n_text=; t _i18n_text bash.guia_extra.get_form_url 'URL del formulario GET'; preguntar "$_i18n_text" http://127.0.0.1:8769/buscar-vulnerable; })")
+      parametros+=(--param "$({ local _i18n_text=; t _i18n_text bash.guia_extra.parameter_name 'Nombre del parámetro'; preguntar "$_i18n_text" q; })")
+      parametros+=(--valor "$({ local _i18n_text=; t _i18n_text bash.guia_extra.fictitious_base_value 'Valor base ficticio'; preguntar "$_i18n_text" libro_ficticio; })")
+      parametros+=(--indicador "$({ local _i18n_text=; t _i18n_text bash.guia_extra.text_identifies_result 'Texto que identifica el resultado'; preguntar "$_i18n_text" RESULTADO_FICTICIO; })");;
     12)
       tipo=wasm
-      parametros+=("$(ruta_guiada "$(preguntar 'Ruta del módulo WASM' "$SCRIPT_DIR/ejemplos/extras/modulo_ficticio.wasm")")");;
+      parametros+=("$(ruta_guiada "$({ local _i18n_text=; t _i18n_text bash.guia_extra.wasm_module_path 'Ruta del módulo WASM'; preguntar "$_i18n_text" "$SCRIPT_DIR/ejemplos/extras/modulo_ficticio.wasm"; })")");;
     13)
       tipo=wifi-deauth
-      parametros+=(--interfaz "$(preguntar_interfaz_mon 'Interfaz ya en modo monitor')")
+      parametros+=(--interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.interface_already_monitor 'Interfaz ya en modo monitor'; preguntar_interfaz_mon "$_i18n_text"; })")
       parametros+=(--bssid "$(preguntar_bssid)")
-      valor=$(preguntar 'MAC del cliente (vacío = todos)' '')
+      valor=$({ local _i18n_text=; t _i18n_text bash.guia_extra.mac_client_empty 'MAC del cliente (vacío = todos)'; preguntar "$_i18n_text" ''; })
       [ -n "$valor" ] && parametros+=(--cliente "$valor")
-      parametros+=(--golpes "$(preguntar 'Desautenticaciones a enviar (1-200)' 10)");;
+      parametros+=(--golpes "$({ local _i18n_text=; t _i18n_text bash.guia_extra.deauthentications_send 'Desautenticaciones a enviar (1-200)'; preguntar "$_i18n_text" 10; })");;
     14)
       tipo=wifi-wps-scan
-      parametros+=(--interfaz "$(preguntar_interfaz_mon 'Interfaz ya en modo monitor')")
-      valor=$(preguntar 'Canal (vacío = barrido)' '')
+      parametros+=(--interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.interface_already_monitor 'Interfaz ya en modo monitor'; preguntar_interfaz_mon "$_i18n_text"; })")
+      valor=$({ local _i18n_text=; t _i18n_text bash.guia_extra.channel_empty_swept 'Canal (vacío = barrido)'; preguntar "$_i18n_text" ''; })
       [ -n "$valor" ] && parametros+=(--canal "$valor")
-      parametros+=(--segundos "$(preguntar 'Segundos de observación (10-1200)' 20)");;
+      parametros+=(--segundos "$({ local _i18n_text=; t _i18n_text bash.guia_extra.observation_seconds 'Segundos de observación (10-1200)'; preguntar "$_i18n_text" 20; })");;
     15)
       tipo=ssh-brute
-      parametros+=(--host "$(preguntar 'Destino SSH (host o host:puerto) autorizado' 127.0.0.1)")
-      parametros+=(--usuario "$(preguntar 'Usuario' demo)")
-      parametros+=(--wl "$(ruta_guiada "$(preguntar 'Lista de candidatos ficticios o autorizados' "$SCRIPT_DIR/ejemplos/candidatos_web_ficticios.txt")")")
-      parametros+=(--limite-intentos "$(preguntar 'Máximo de intentos (1-200)' 3)");;
+      parametros+=(--host "$({ local _i18n_text=; t _i18n_text bash.guia_extra.destination_ssh_host 'Destino SSH (host o host:puerto) autorizado'; preguntar "$_i18n_text" 127.0.0.1; })")
+      parametros+=(--usuario "$({ local _i18n_text=; t _i18n_text bash.guia_extra.user Usuario; preguntar "$_i18n_text" demo; })")
+      parametros+=(--wl "$(ruta_guiada "$({ local _i18n_text=; t _i18n_text bash.guia_extra.list_fictitious_authorized 'Lista de candidatos ficticios o autorizados'; preguntar "$_i18n_text" "$SCRIPT_DIR/ejemplos/candidatos_web_ficticios.txt"; })")")
+      parametros+=(--limite-intentos "$({ local _i18n_text=; t _i18n_text cli.attempts.extended_limit_prompt 'Máximo de intentos (1-200)'; preguntar "$_i18n_text" 3; })");;
     24)
       tipo=ftp-brute
-      parametros+=(--host "$(preguntar 'Destino FTP (host o host:puerto) autorizado' 127.0.0.1)")
-      parametros+=(--usuario "$(preguntar 'Usuario' anonymous)")
-      parametros+=(--wl "$(ruta_guiada "$(preguntar 'Lista de candidatos ficticios o autorizados' "$SCRIPT_DIR/ejemplos/candidatos_web_ficticios.txt")")")
-      parametros+=(--limite-intentos "$(preguntar 'Máximo de intentos (1-200)' 3)");;
+      parametros+=(--host "$({ local _i18n_text=; t _i18n_text bash.guia_extra.destination_ftp_host 'Destino FTP (host o host:puerto) autorizado'; preguntar "$_i18n_text" 127.0.0.1; })")
+      parametros+=(--usuario "$({ local _i18n_text=; t _i18n_text bash.guia_extra.user Usuario; preguntar "$_i18n_text" anonymous; })")
+      parametros+=(--wl "$(ruta_guiada "$({ local _i18n_text=; t _i18n_text bash.guia_extra.list_fictitious_authorized 'Lista de candidatos ficticios o autorizados'; preguntar "$_i18n_text" "$SCRIPT_DIR/ejemplos/candidatos_web_ficticios.txt"; })")")
+      parametros+=(--limite-intentos "$({ local _i18n_text=; t _i18n_text cli.attempts.extended_limit_prompt 'Máximo de intentos (1-200)'; preguntar "$_i18n_text" 3; })");;
     16)
       tipo=cred-scan
-      parametros+=("$(ruta_guiada "$(preguntar 'Ruta a escanear (fichero o carpeta)' "$SCRIPT_DIR/ejemplos")")")
-      valor=$(preguntar 'Guardar candidatos en fichero (ruta o vacío)' '')
+      parametros+=("$(ruta_guiada "$({ local _i18n_text=; t _i18n_text bash.guia_extra.path_scan_file 'Ruta a escanear (fichero o carpeta)'; preguntar "$_i18n_text" "$SCRIPT_DIR/ejemplos"; })")")
+      valor=$({ local _i18n_text=; t _i18n_text bash.guia_extra.save_candidates_file 'Guardar candidatos en fichero (ruta o vacío)'; preguntar "$_i18n_text" ''; })
       [ -n "$valor" ] && parametros+=(--generar "$(ruta_guiada "$valor")");;
     17)
       tipo=web-basic
-      parametros+=(--url "$(preguntar 'URL protegida con HTTP Basic' http://127.0.0.1:8769/admin)")
-      parametros+=(--usuario "$(preguntar 'Usuario autorizado' demo)")
-      parametros+=(--wl "$(ruta_guiada "$(preguntar 'Lista de candidatos ficticios o autorizados' "$SCRIPT_DIR/ejemplos/candidatos_web_ficticios.txt")")")
-      parametros+=(--limite-intentos "$(preguntar 'Máximo de intentos (1-200)' 3)");;
+      parametros+=(--url "$({ local _i18n_text=; t _i18n_text bash.guia_extra.url_protected_http 'URL protegida con HTTP Basic'; preguntar "$_i18n_text" http://127.0.0.1:8769/admin; })")
+      parametros+=(--usuario "$({ local _i18n_text=; t _i18n_text bash.guia_extra.authorized_user 'Usuario autorizado'; preguntar "$_i18n_text" demo; })")
+      parametros+=(--wl "$(ruta_guiada "$({ local _i18n_text=; t _i18n_text bash.guia_extra.list_fictitious_authorized 'Lista de candidatos ficticios o autorizados'; preguntar "$_i18n_text" "$SCRIPT_DIR/ejemplos/candidatos_web_ficticios.txt"; })")")
+      parametros+=(--limite-intentos "$({ local _i18n_text=; t _i18n_text cli.attempts.extended_limit_prompt 'Máximo de intentos (1-200)'; preguntar "$_i18n_text" 3; })");;
     18)
       tipo=mitm-arp
       parametros+=(--interfaz "$(preguntar_interfaz_red)" )
-      valor=$(preguntar 'IPv4 del equipo objetivo (vacío = toda la LAN)' '')
+      valor=$({ local _i18n_text=; t _i18n_text bash.guia_extra.ipv4_target_computer 'IPv4 del equipo objetivo (vacío = toda la LAN)'; preguntar "$_i18n_text" ''; })
       [ -n "$valor" ] && parametros+=(--objetivo "$valor")
-      valor=$(preguntar 'IPv4 del gateway (vacío = el por defecto del sistema)' '')
+      valor=$({ local _i18n_text=; t _i18n_text bash.guia_extra.gateway_ipv4_empty 'IPv4 del gateway (vacío = el por defecto del sistema)'; preguntar "$_i18n_text" ''; })
       [ -n "$valor" ] && parametros+=(--gateway "$valor")
-      parametros+=(--segundos "$(preguntar 'Duración del envenenamiento en segundos (10-3600)' 60)");;
+      parametros+=(--segundos "$({ local _i18n_text=; t _i18n_text bash.guia_extra.poisoning_duration_seconds 'Duración del envenenamiento en segundos (10-3600)'; preguntar "$_i18n_text" 60; })");;
     19)
       tipo=captura-wifi
-      parametros+=(--interfaz "$(preguntar_interfaz_mon 'Interfaz WiFi (monitor o gestionada)')")
+      parametros+=(--interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.wifi_interface_monitor 'Interfaz WiFi (monitor o gestionada)'; preguntar_interfaz_mon "$_i18n_text"; })")
       parametros+=(--ssid "$(preguntar_ssid)")
-      parametros+=(--minutos "$(preguntar 'Minutos de captura (1-600)' 10)")
+      parametros+=(--minutos "$({ local _i18n_text=; t _i18n_text bash.guia_extra.capture_minutes 'Minutos de captura (1-600)'; preguntar "$_i18n_text" 10; })")
       parametros+=(--mantener-monitor);;
     20)
       tipo=captura-wps
-      parametros+=(--interfaz "$(preguntar_interfaz_mon 'Interfaz WiFi (monitor o gestionada)')")
+      parametros+=(--interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.wifi_interface_monitor 'Interfaz WiFi (monitor o gestionada)'; preguntar_interfaz_mon "$_i18n_text"; })")
       parametros+=(--bssid "$(preguntar_bssid)")
       parametros+=(--canal "$(preguntar_canal)");;
     21)
       tipo=reaver-largo
-      parametros+=(--interfaz "$(preguntar_interfaz_mon 'Interfaz ya en modo monitor')")
+      parametros+=(--interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.interface_already_monitor 'Interfaz ya en modo monitor'; preguntar_interfaz_mon "$_i18n_text"; })")
       parametros+=(--bssid "$(preguntar_bssid)")
       parametros+=(--canal "$(preguntar_canal)")
-      parametros+=(--intentos-ronda "$(preguntar 'PINs por ronda' 10)")
-      parametros+=(--retardo "$(preguntar 'Segundos entre PINs' 15)");;
+      parametros+=(--intentos-ronda "$({ local _i18n_text=; t _i18n_text bash.guia_extra.pins_per_round 'PINs por ronda'; preguntar "$_i18n_text" 10; })")
+      parametros+=(--retardo "$({ local _i18n_text=; t _i18n_text bash.guia_extra.seconds_between_pins 'Segundos entre PINs'; preguntar "$_i18n_text" 15; })");;
     22)
       tipo=mascara-larga
-      parametros+=(--hash "$(ruta_guiada "$(preguntar_ruta 'Ruta del archivo de hash (.22000 u otro modo)' '')")")
-      parametros+=(--modo "$(preguntar 'Modo numérico de hashcat' 22000)");;
+      parametros+=(--hash "$(ruta_guiada "$({ local _i18n_text=; t _i18n_text bash.guia_extra.hash_file_path 'Ruta del archivo de hash (.22000 u otro modo)'; preguntar_ruta "$_i18n_text" ''; })")")
+      parametros+=(--modo "$({ local _i18n_text=; t _i18n_text bash.guia_extra.hashcat_numeric_mode 'Modo numérico de hashcat'; preguntar "$_i18n_text" 22000; })");;
     23)
-      case "$(preguntar 'Utilidad (demo / variantes / test)' demo)" in
+      case "$({ local _i18n_text=; t _i18n_text bash.guia_extra.utility_demo_variants 'Utilidad (demo / variantes / test)'; preguntar "$_i18n_text" demo; })" in
         demo) tipo=demo;;
         test) tipo=test;;
         variantes)
           tipo=variantes
-          parametros+=(--salida "$(ruta_guiada "$(preguntar 'Directorio de salida de variantes' '~/auditoria_variantes')")")
-          parametros+=("$(ruta_guiada "$(preguntar 'Lista semilla' "$SCRIPT_DIR/ejemplos/semillas_ficticias.txt")")");;
-        *) err "utilidad desconocida"; exit 2;;
+          parametros+=(--salida "$(ruta_guiada "$({ local _i18n_text=; t _i18n_text bash.guia_extra.variant_output_directory 'Directorio de salida de variantes'; preguntar "$_i18n_text" '~/auditoria_variantes'; })")")
+          parametros+=("$(ruta_guiada "$({ local _i18n_text=; t _i18n_text bash.guia_extra.seed_list 'Lista semilla'; preguntar "$_i18n_text" "$SCRIPT_DIR/ejemplos/semillas_ficticias.txt"; })")");;
+        *) { local _i18n_text=; t _i18n_text bash.guia_extra.unknown_utility 'utilidad desconocida'; err "$_i18n_text"; }; exit 2;;
       esac;;
     28)
       tipo=wifi-wpsplinter
-      parametros+=(--interfaz "$(preguntar_interfaz_mon 'Interfaz ya en modo monitor')")
+      parametros+=(--interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.interface_already_monitor 'Interfaz ya en modo monitor'; preguntar_interfaz_mon "$_i18n_text"; })")
       parametros+=(--ssid "$(preguntar_ssid)");;
     29)
       tipo=wpsplinter-probar
-      aviso 'RIESGO: cada golpe puede tumbar el WPS Monitor o reiniciar el AP'
-      parametros+=(--interfaz "$(preguntar_interfaz_mon 'Interfaz ya en modo monitor')")
+      { local _i18n_text=; t _i18n_text bash.guia_extra.risk_each_hit 'RIESGO: cada golpe puede tumbar el WPS Monitor o reiniciar el AP'; aviso "$_i18n_text"; }
+      parametros+=(--interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.interface_already_monitor 'Interfaz ya en modo monitor'; preguntar_interfaz_mon "$_i18n_text"; })")
       parametros+=(--ssid "$(preguntar_ssid)")
-      parametros+=(--golpes "$(preguntar 'Golpes (1-5)' 2)")
-      parametros+=(--fragmentos "$(preguntar 'Fragmentos de continuación por golpe (2-48)' 12)")
-      parametros+=(--espera "$(preguntar 'Segundos de espera para comprobar salud (5-120)' 25)");;
+      parametros+=(--golpes "$({ local _i18n_text=; t _i18n_text bash.guia_extra.hits 'Golpes (1-5)'; preguntar "$_i18n_text" 2; })")
+      parametros+=(--fragmentos "$({ local _i18n_text=; t _i18n_text bash.guia_extra.hit_continuation_fragments 'Fragmentos de continuación por golpe (2-48)'; preguntar "$_i18n_text" 12; })")
+      parametros+=(--espera "$({ local _i18n_text=; t _i18n_text bash.guia_extra.wait_seconds_check 'Segundos de espera para comprobar salud (5-120)'; preguntar "$_i18n_text" 25; })");;
     31)
       tipo=wifi-wep
-      parametros+=(--interfaz "$(preguntar_interfaz_mon 'Interfaz ya en modo monitor')")
+      parametros+=(--interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.interface_already_monitor 'Interfaz ya en modo monitor'; preguntar_interfaz_mon "$_i18n_text"; })")
       parametros+=(--bssid "$(preguntar_bssid)")
       parametros+=(--canal "$(preguntar_canal)")
-      parametros+=(--segundos "$(preguntar 'Segundos capturando IVs (15-900)' 90)");;
+      parametros+=(--segundos "$({ local _i18n_text=; t _i18n_text bash.guia_extra.seconds_capturing_ivs 'Segundos capturando IVs (15-900)'; preguntar "$_i18n_text" 90; })");;
     32)
       tipo=wifi-wpa3
-      parametros+=(--interfaz "$(preguntar_interfaz_mon 'Interfaz ya en modo monitor')")
+      parametros+=(--interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.interface_already_monitor 'Interfaz ya en modo monitor'; preguntar_interfaz_mon "$_i18n_text"; })")
       parametros+=(--bssid "$(preguntar_bssid)")
       parametros+=(--canal "$(preguntar_canal)")
-      parametros+=(--segundos "$(preguntar 'Segundos de captura SAE (10-600)' 60)");;
+      parametros+=(--segundos "$({ local _i18n_text=; t _i18n_text bash.guia_extra.sae_capture_seconds 'Segundos de captura SAE (10-600)'; preguntar "$_i18n_text" 60; })");;
     33)
       tipo=wifi-evil-twin
-      aviso 'El clon usa la interfaz gestionada: perderás el WiFi durante la prueba'
+      { local _i18n_text=; t _i18n_text bash.guia_extra.clone_uses_managed 'El clon usa la interfaz gestionada: perderás el WiFi durante la prueba'; aviso "$_i18n_text"; }
       interfaz_def=$(ip -o route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}' | head -1)
       [ -z "$interfaz_def" ] && interfaz_def=$(ls -d /sys/class/net/*/wireless 2>/dev/null | head -1 | cut -d/ -f5)
-      parametros+=(--interfaz "$(preguntar_interfaz_wifi 'Interfaz WiFi en modo gestionado (el clon AP no usa monitor)' "$interfaz_def")")
+      parametros+=(--interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.wifi_interface_managed 'Interfaz WiFi en modo gestionado (el clon AP no usa monitor)'; preguntar_interfaz_wifi "$_i18n_text" "$interfaz_def"; })")
       parametros+=(--ssid "$(preguntar_ssid)")
       parametros+=(--canal "$(preguntar_canal)")
-      parametros+=(--segundos "$(preguntar 'Segundos abierto escuchando asociaciones (10-600)' 60)");;
+      parametros+=(--segundos "$({ local _i18n_text=; t _i18n_text bash.guia_extra.seconds_open_listening 'Segundos abierto escuchando asociaciones (10-600)'; preguntar "$_i18n_text" 60; })");;
     34)
       tipo=wifi-enterprise
-      parametros+=(--interfaz "$(preguntar_interfaz_mon 'Interfaz ya en modo monitor')")
-      parametros+=(--segundos "$(preguntar 'Segundos de barrido (10-120)' 20)");;
+      parametros+=(--interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.interface_already_monitor 'Interfaz ya en modo monitor'; preguntar_interfaz_mon "$_i18n_text"; })")
+      parametros+=(--segundos "$({ local _i18n_text=; t _i18n_text bash.guia_extra.sweep_seconds 'Segundos de barrido (10-120)'; preguntar "$_i18n_text" 20; })");;
     35)
       tipo=wifi-krack;;
     36)
       tipo=wps-pins
-      parametros+=(--interfaz "$(preguntar_interfaz_mon 'Interfaz ya en modo monitor')")
+      parametros+=(--interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.interface_already_monitor 'Interfaz ya en modo monitor'; preguntar_interfaz_mon "$_i18n_text"; })")
       parametros+=(--bssid "$(preguntar_bssid)")
       parametros+=(--canal "$(preguntar_canal)")
-      parametros+=(--limite-intentos "$(preguntar 'Máximo de PINes a probar (1-18)' 10)");;
+      parametros+=(--limite-intentos "$({ local _i18n_text=; t _i18n_text bash.guia_extra.maximum_pins_test 'Máximo de PINes a probar (1-18)'; preguntar "$_i18n_text" 10; })");;
     37)
       tipo=ble-recon
-      parametros+=(--segundos "$(preguntar 'Segundos de escaneo BLE (5-300)' 30)");;
+      parametros+=(--segundos "$({ local _i18n_text=; t _i18n_text bash.guia_extra.ble_scan_seconds 'Segundos de escaneo BLE (5-300)'; preguntar "$_i18n_text" 30; })");;
     38)
       tipo=sdr-check;;
     42)
       tipo=wifi-reset
       interfaz_reset=$(preguntar_interfaz_wifi)
       [ -n "$interfaz_reset" ] && parametros+=(--interfaz "$interfaz_reset")
-      confirmar '¿Rebind completo del driver PCI (tarjeta entera apaga y enciende)?' \
-        && parametros+=(--con-driver);;
+      { local _i18n_text=; t _i18n_text bash.guia_extra.complete_rebind_pci '¿Rebind completo del driver PCI (tarjeta entera apaga y enciende)?'; confirmar "$_i18n_text" \
+; }        && parametros+=(--con-driver);;
     52)
       tipo=wifi-conectar
       interfaz_conex=$(preguntar_interfaz_wifi)
       [ -n "$interfaz_conex" ] && parametros+=(--interfaz "$interfaz_conex")
       ssid_red=$(preguntar_ssid)
       [ -n "$ssid_red" ] && parametros+=(--ssid "$ssid_red")
-      clave_wifi=$(preguntar_password 'Contraseña WiFi (no se ve al escribirla)') || clave_wifi=
+      clave_wifi=$({ local _i18n_text=; t _i18n_text bash.guia_extra.wifi_password_visible 'Contraseña WiFi (no se ve al escribirla)'; preguntar_password "$_i18n_text"; }) || clave_wifi=
       [ -n "$clave_wifi" ] && parametros+=(--pass "$clave_wifi")
-      ruta_guion=$(preguntar 'Guion .sh a generar (vacío = ~/wifi-<ssid>.sh)' '')
+      ruta_guion=$({ local _i18n_text=; t _i18n_text bash.guia_extra.sh_script_generate 'Guion .sh a generar (vacío = ~/wifi-<ssid>.sh)'; preguntar "$_i18n_text" ''; })
       [ -n "$ruta_guion" ] && parametros+=(--script "$ruta_guion");;
     44)
       tipo=wifi-mac
       parametros+=(--interfaz "$(preguntar_interfaz_wifi)")
-      mac_nueva=$(preguntar 'MAC nueva (vacía = aleatoria, «original» = la de fábrica)' '')
+      mac_nueva=$({ local _i18n_text=; t _i18n_text bash.guia_extra.mac_new_empty 'MAC nueva (vacía = aleatoria, «original» = la de fábrica)'; preguntar "$_i18n_text" ''; })
       case "$mac_nueva" in
         original|restaurar) parametros+=(--restaurar);;
         '') ;;
@@ -3657,20 +3632,20 @@ guia_extra(){
       tipo=live-scan;;
     45)
       tipo=php-cve
-      parametros+=(--url "$(preguntar 'URL objetivo (http(s)://…)' 'http://127.0.0.1/')")
-      confirmar '¿Modo active del vendor (evasión de filtros + carrera, sigue sin ejecutar código)?' \
-        && parametros+=(--activo)
-      confirmar '¿Buscar también sumideros include()/LFI (--sink-scan)?' \
-        && parametros+=(--sink-scan);;
+      parametros+=(--url "$({ local _i18n_text=; t _i18n_text bash.guia_extra.target_url_http 'URL objetivo (http(s)://…)'; preguntar "$_i18n_text" 'http://127.0.0.1/'; })")
+      { local _i18n_text=; t _i18n_text bash.guia_extra.vendor_active_mode '¿Modo active del vendor (evasión de filtros + carrera, sigue sin ejecutar código)?'; confirmar "$_i18n_text" \
+; }        && parametros+=(--activo)
+      { local _i18n_text=; t _i18n_text bash.guia_extra.also_look_include '¿Buscar también sumideros include()/LFI (--sink-scan)?'; confirmar "$_i18n_text" \
+; }        && parametros+=(--sink-scan);;
     50)
       tipo=sshole
-      confirmar '¿Comprobar ESTA máquina (musl/Alpine, sshd -T, shadow)?' \
-        && parametros+=(--sistema)
-      h=$(preguntar 'Host SSH remoto (vacío = no)' '')
+      { local _i18n_text=; t _i18n_text bash.guia_extra.check_machine_musl '¿Comprobar ESTA máquina (musl/Alpine, sshd -T, shadow)?'; confirmar "$_i18n_text" \
+; }        && parametros+=(--sistema)
+      h=$({ local _i18n_text=; t _i18n_text bash.guia_extra.remote_ssh_host 'Host SSH remoto (vacío = no)'; preguntar "$_i18n_text" ''; })
       if [ -n "$h" ]; then
         parametros+=(--host "$h")
-        v=$(preguntar 'Puerto SSH' 22); parametros+=(--puerto "$v")
-        v=$(preguntar 'Usuario a probar (cuenta sin contraseña: root, alpine, deploy…)' root)
+        v=$({ local _i18n_text=; t _i18n_text bash.guia_extra.ssh_port 'Puerto SSH'; preguntar "$_i18n_text" 22; }); parametros+=(--puerto "$v")
+        v=$({ local _i18n_text=; t _i18n_text bash.guia_extra.user_test_account 'Usuario a probar (cuenta sin contraseña: root, alpine, deploy…)'; preguntar "$_i18n_text" root; })
         parametros+=(--usuario "$v")
         fase=$(preguntar_fase_ataque)
         [ "$fase" = ataque ] && parametros+=(--explotar)
@@ -3678,54 +3653,54 @@ guia_extra(){
       [ ${#parametros[@]} -eq 0 ] && parametros+=(--sistema);;
     51)
       tipo=java-audit
-      ruta_java=$(preguntar 'Ruta del proyecto Java a inspeccionar (vacía = sólo JVM del sistema)' '')
+      ruta_java=$({ local _i18n_text=; t _i18n_text bash.guia_extra.java_project_path 'Ruta del proyecto Java a inspeccionar (vacía = sólo JVM del sistema)'; preguntar "$_i18n_text" ''; })
       [ -n "$ruta_java" ] && parametros+=(--ruta "$(ruta_guiada "$ruta_java")");;
     49)
       tipo=litellm-check
-      url_l=$(preguntar 'URL del proxy LiteLLM (vacío = no)' '')
+      url_l=$({ local _i18n_text=; t _i18n_text bash.guia_extra.litellm_proxy_url 'URL del proxy LiteLLM (vacío = no)'; preguntar "$_i18n_text" ''; })
       [ -n "$url_l" ] && parametros+=(--url "$url_l")
-      ruta_l=$(preguntar 'Ruta del entorno Python a inspeccionar (vacío = no)' '')
+      ruta_l=$({ local _i18n_text=; t _i18n_text bash.guia_extra.python_environment_path 'Ruta del entorno Python a inspeccionar (vacío = no)'; preguntar "$_i18n_text" ''; })
       [ -n "$ruta_l" ] && parametros+=(--ruta "$ruta_l")
-      confirmar '¿Comprobar también los site-packages y /tmp de ESTA máquina?' \
-        && parametros+=(--sistema)
+      { local _i18n_text=; t _i18n_text bash.guia_extra.also_check_site '¿Comprobar también los site-packages y /tmp de ESTA máquina?'; confirmar "$_i18n_text" \
+; }        && parametros+=(--sistema)
       [ ${#parametros[@]} -eq 0 ] && parametros+=(--sistema);;
     48)
       tipo=node2shell
-      parametros+=(--url "$(preguntar 'Endpoint que procesa cuerpos (http(s)://…:3000/submit-form)' 'http://127.0.0.1/')")
+      parametros+=(--url "$({ local _i18n_text=; t _i18n_text bash.guia_extra.endpoint_processes_bodies 'Endpoint que procesa cuerpos (http(s)://…:3000/submit-form)'; preguntar "$_i18n_text" 'http://127.0.0.1/'; })")
       fase=$(preguntar_fase_ataque)
       parametros+=(--accion "$fase");;
     46)
       tipo=php-static
-      parametros+=(--ruta "$(ruta_guiada "$(preguntar 'Raíz del código PHP a analizar' "$HOME")")");;
+      parametros+=(--ruta "$(ruta_guiada "$({ local _i18n_text=; t _i18n_text bash.guia_extra.root_php_code 'Raíz del código PHP a analizar'; preguntar "$_i18n_text" "$HOME"; })")");;
     47)
       tipo=web-owasp
-      parametros+=(--url "$(preguntar 'URL objetivo (http(s)://…)' 'http://127.0.0.1/')")
-      valor=$(preguntar 'Parámetro a sondear (vacío = id,q,page)' '')
+      parametros+=(--url "$({ local _i18n_text=; t _i18n_text bash.guia_extra.target_url_http 'URL objetivo (http(s)://…)'; preguntar "$_i18n_text" 'http://127.0.0.1/'; })")
+      valor=$({ local _i18n_text=; t _i18n_text bash.guia_extra.parameter_poll_empty 'Parámetro a sondear (vacío = id,q,page)'; preguntar "$_i18n_text" ''; })
       [ -n "$valor" ] && parametros+=(--param "$valor")
-      valor=$(preguntar 'Endpoint XML para XXE (vacío = omitir)' '')
+      valor=$({ local _i18n_text=; t _i18n_text bash.guia_extra.endpoint_xml_xxe 'Endpoint XML para XXE (vacío = omitir)'; preguntar "$_i18n_text" ''; })
       [ -n "$valor" ] && parametros+=(--xml-url "$valor");;
     40)
       tipo=php-audit
-      parametros+=(--url "$(preguntar 'URL objetivo (http(s)://…)' 'http://127.0.0.1/')");;
+      parametros+=(--url "$({ local _i18n_text=; t _i18n_text bash.guia_extra.target_url_http 'URL objetivo (http(s)://…)'; preguntar "$_i18n_text" 'http://127.0.0.1/'; })");;
     41)
       tipo=php-checklist;;
     39)
       tipo=wifi-evil-capture
-      aviso 'El clon suplanta al AP real (mismo BSSID): los clientes pueden desconectarse un momento'
+      { local _i18n_text=; t _i18n_text bash.guia_extra.clone_impersonates_real 'El clon suplanta al AP real (mismo BSSID): los clientes pueden desconectarse un momento'; aviso "$_i18n_text"; }
       interfaz_def=$(ip -o route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}' | head -1)
       [ -z "$interfaz_def" ] && interfaz_def=$(ls -d /sys/class/net/*/wireless 2>/dev/null | head -1 | cut -d/ -f5)
-      parametros+=(--interfaz "$(preguntar_interfaz_wifi 'Interfaz WiFi en modo gestionado (el clon AP no usa monitor)' "$interfaz_def")")
+      parametros+=(--interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.wifi_interface_managed 'Interfaz WiFi en modo gestionado (el clon AP no usa monitor)'; preguntar_interfaz_wifi "$_i18n_text" "$interfaz_def"; })")
       parametros+=(--ssid "$(preguntar_ssid)")
       parametros+=(--bssid "$(preguntar_bssid)")
       parametros+=(--canal "$(preguntar_canal)")
-      parametros+=(--segundos "$(preguntar 'Segundos de caza de handshakes (30-300)' 90)");;
+      parametros+=(--segundos "$({ local _i18n_text=; t _i18n_text bash.guia_extra.handshakes_hunting_seconds 'Segundos de caza de handshakes (30-300)'; preguntar "$_i18n_text" 90; })");;
     30)
       tipo=firmware-yara
-      ruta=$(ruta_guiada "$(preguntar 'Ruta del firmware (o guárdalo luego con --url)' './firmware.bin')")
+      ruta=$(ruta_guiada "$({ local _i18n_text=; t _i18n_text bash.guia_extra.firmware_path_save 'Ruta del firmware (o guárdalo luego con --url)'; preguntar "$_i18n_text" './firmware.bin'; })")
       parametros+=("$ruta")
-      valor=$(preguntar 'URL de descarga si el fichero no existe (vacío = no)' '')
+      valor=$({ local _i18n_text=; t _i18n_text bash.guia_extra.download_url_file 'URL de descarga si el fichero no existe (vacío = no)'; preguntar "$_i18n_text" ''; })
       [ -n "$valor" ] && parametros+=(--url "$valor")
-      if confirmar '¿Extraer contenedores (zip/7z/squashfs) antes de escanear?'; then
+      if { local _i18n_text=; t _i18n_text bash.guia_extra.extract_containers_zip '¿Extraer contenedores (zip/7z/squashfs) antes de escanear?'; confirmar "$_i18n_text"; }; then
         parametros+=(--extraer)
       fi;;
     25)
@@ -3738,7 +3713,7 @@ guia_extra(){
       parametros+=(--interfaz "$(preguntar_interfaz_wifi)")
       if [ "$opcion" = 26 ]; then
         parametros+=(--accion activar)
-        if confirmar '¿Seguro? si es tu interfaz de internet/SSH se desconectará'; then
+        if { local _i18n_text=; t _i18n_text bash.guia_extra.sure_internet_ssh '¿Seguro? si es tu interfaz de internet/SSH se desconectará'; confirmar "$_i18n_text"; }; then
           parametros+=(--forzar)
         fi
       else
@@ -3753,7 +3728,7 @@ guia_extra(){
   case "$accion" in
     plan) parametros+=(--dry-run);;
     prueba) ;;
-    *) err "acción desconocida: $accion"; exit 2;;
+    *) { local _i18n_text=; t _i18n_text bash.guia_extra.unknown_action 'acción desconocida: {accion}' accion "$accion"; err "$_i18n_text"; }; exit 2;;
   esac
   # --- monitor diferido («retrasar» en preguntar_interfaz_mon) ------------
   # el centinela @retrasar@<base> solo se resuelve aquí, cuando ya se sabe
@@ -3772,15 +3747,15 @@ guia_extra(){
           @retrasar@*) parametros[$idx_p]=$mon_base;;
         esac
       done
-      aviso "monitor diferido: el plan ensaya con $mon_base en gestionada; la prueba la pondrá en monitor SOLO durante el ataque y la restaurará al terminar"
+      { local _i18n_text=; t _i18n_text bash.guia_extra.deferred_monitor_plan 'monitor diferido: el plan ensaya con {mon_base} en gestionada; la prueba la pondrá en monitor SOLO durante el ataque y la restaurará al terminar' mon_base "$mon_base"; aviso "$_i18n_text"; }
     else
       # destino pendiente: ofrecer rellenarlo en el sitio (o volver) en vez
       # de cancelar en seco — el error duro de lanzar_monitor_diferido queda
       # como red de seguridad para la CLI no interactiva
       local r_dest nuevo
       while diferido_faltan_destino "$tipo" "${parametros[@]}"; do
-        printf 'El lanzamiento diferido necesita un destino («%s» exige BSSID o canal):\n  1) Introducir BSSID (o «escanear» para escanear y elegir)\n  2) Introducir canal\n  3) Elegir de la última lista guardada (sin reescanear)\n  0) Volver atrás (no lanzar)\n' "$tipo" >&2
-        r_dest=$(preguntar 'Destino (1/2/3/0)' 0) || break
+        { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d= _i18n_text_e= _i18n_field_value=; printf -v _i18n_field_value %s "$tipo"; t _i18n_text_a bash.guia_extra.delayed_launch_requires 'El lanzamiento diferido necesita un destino («{value}» exige BSSID o canal):' value "$_i18n_field_value"; t _i18n_text_b bash.guia_extra.enter_bssid_scan 'Introducir BSSID (o «escanear» para escanear y elegir)'; t _i18n_text_c bash.guia_extra.enter_channel 'Introducir canal'; t _i18n_text_d bash.guia_extra.choose_last_saved 'Elegir de la última lista guardada (sin reescanear)'; t _i18n_text_e bash.guia_extra.go_back_throw 'Volver atrás (no lanzar)'; printf '%s\n  1) %s\n  2) %s\n  3) %s\n  0) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d" "$_i18n_text_e"; } >&2
+        r_dest=$({ local _i18n_text=; t _i18n_text bash.guia_extra.destination 'Destino (1/2/3/0)'; preguntar "$_i18n_text" 0; }) || break
         case "$r_dest" in
           1) nuevo=$(preguntar_bssid); [ -n "$nuevo" ] && param_set --bssid "$nuevo";;
           2) nuevo=$(preguntar_canal); [ -n "$nuevo" ] && param_set --canal "$nuevo";;
@@ -3789,14 +3764,14 @@ guia_extra(){
                [ -n "$OBJ_BSSID" ] && param_set --bssid "$OBJ_BSSID"
                [ -n "$OBJ_CANAL" ] && param_set --canal "$OBJ_CANAL"
              else
-               err "no hay ninguna lista guardada: lanza antes un escaneo (Escaneo → 1 o 2)"
+               { local _i18n_text=; t _i18n_text bash.guia_extra.saved_list_launch 'no hay ninguna lista guardada: lanza antes un escaneo (Escaneo → 1 o 2)'; err "$_i18n_text"; }
                break
              fi;;
           *) break;;
         esac
       done
       if diferido_faltan_destino "$tipo" "${parametros[@]}"; then
-        aviso "lanzamiento diferido cancelado: sin destino; vuelvo al menú sin haber tocado el monitor"
+        { local _i18n_text=; t _i18n_text bash.guia_extra.deferred_launch_canceled 'lanzamiento diferido cancelado: sin destino; vuelvo al menú sin haber tocado el monitor'; aviso "$_i18n_text"; }
         return 1
       fi
       lanzar_monitor_diferido "$tipo" "$mon_base" "${parametros[@]}"
@@ -3805,7 +3780,7 @@ guia_extra(){
   fi
   mostrar_equivalente "$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")" --tipo "$tipo" "${parametros[@]}"
   if [ -e "$(sesion_condenada_file)" ]; then
-    aviso "ciclo diferido en marcha: cancelo este ataque. Al reconectar: Escaneo → 4) reelegir objetivo del último escaneo, y repite el ataque (verás además la opción 3 del bloque de destino)"
+    { local _i18n_text=; t _i18n_text bash.guia_extra.deferred_cycle_running 'ciclo diferido en marcha: cancelo este ataque. Al reconectar: Escaneo → 4) reelegir objetivo del último escaneo, y repite el ataque (verás además la opción 3 del bloque de destino)'; aviso "$_i18n_text"; }
     return 1
   fi
   despachar_extra --tipo "$tipo" "${parametros[@]}"
@@ -3817,9 +3792,9 @@ parsear_nivel(){
     *) NIVEL_DE=$NIVEL; NIVEL_HA=$NIVEL;;
   esac
   if ! [[ "$NIVEL_DE" =~ ^[1-5]$ && "$NIVEL_HA" =~ ^[1-5]$ ]]; then
-    err "nivel inválido: $NIVEL (usa 1..5 o 1-3)"; exit 2
+    { local _i18n_text=; t _i18n_text bash.parsear_nivel.invalid_level 'nivel inválido: {nivel} (usa 1..5 o 1-3)' nivel "$NIVEL"; err "$_i18n_text"; }; exit 2
   fi
-  [ "$NIVEL_DE" -le "$NIVEL_HA" ] || { err "rango de niveles invertido"; exit 2; }
+  [ "$NIVEL_DE" -le "$NIVEL_HA" ] || { { local _i18n_text=; t _i18n_text bash.parsear_nivel.inverted_level_range 'rango de niveles invertido'; err "$_i18n_text"; }; exit 2; }
   return 0
 }
 
@@ -3829,15 +3804,15 @@ parsear(){
       --version) printf 'auditor_generico %s\n' "$VERSION"; exit 0;;
       --help|-h) uso; exit 0;;
       --modo)
-        [ $# -ge 2 ] && [[ "$2" != --* ]] || { err "falta valor para $1"; exit 2; }
+        [ $# -ge 2 ] && [[ "$2" != --* ]] || { { local _i18n_text=; t _i18n_text cli.options.missing_value 'falta valor para {value}' value "$1"; err "$_i18n_text"; }; exit 2; }
         if [[ "$2" =~ ^[0-9]+$ ]]; then MODO_ARG=$2; else TIPO_ARG=$(alias_modo "$2"); fi
         shift 2;;
       --tiempo)
-        [ $# -ge 2 ] && [[ "$2" != --* ]] || { err "falta valor para $1"; exit 2; }
-        [[ "$2" =~ ^[0-9]+$ ]] || { err "--tiempo debe ser un entero"; exit 2; }
+        [ $# -ge 2 ] && [[ "$2" != --* ]] || { { local _i18n_text=; t _i18n_text cli.options.missing_value 'falta valor para {value}' value "$1"; err "$_i18n_text"; }; exit 2; }
+        [[ "$2" =~ ^[0-9]+$ ]] || { { local _i18n_text=; t _i18n_text cli.options.must_integer '--tiempo debe ser un entero'; err "$_i18n_text"; }; exit 2; }
         TIEMPO_ARG=$2; shift 2;;
       --tipo|--nivel|--motor|--tool|--formato|--max-min|--wl|--externo-cmd|--rainbow-dir|--cpu|--carga|--desde-trabajo)
-        [ $# -ge 2 ] && [[ "$2" != --* ]] || { err "falta valor para $1"; exit 2; }
+        [ $# -ge 2 ] && [[ "$2" != --* ]] || { { local _i18n_text=; t _i18n_text cli.options.missing_value 'falta valor para {value}' value "$1"; err "$_i18n_text"; }; exit 2; }
         case "$1" in
           --tipo) TIPO_ARG=$2;; --nivel) NIVEL=$2;;
           --motor|--tool) MOTOR_ARG=$2;;
@@ -3856,27 +3831,27 @@ parsear(){
       --yes|-y) SI=1; shift;;
       --sin-calibrar) SIN_CAL=1; shift;;
       --) shift; break;;
-      -*) err "opción desconocida: $1"; uso; exit 2;;
+      -*) { local _i18n_text=; t _i18n_text cli.options.unknown_option 'opción desconocida: {value}' value "$1"; err "$_i18n_text"; }; uso; exit 2;;
       *) RUTA=$1; shift;;
     esac
   done
   if [ $# -gt 0 ]; then RUTA=$1; fi
-  [[ "$MAXMIN" =~ ^[0-9]+$ ]] || { err "--max-min debe ser un entero no negativo"; exit 2; }
-  [ "${#MAXMIN}" -le 7 ] || { err "--max-min demasiado grande"; exit 2; }
+  [[ "$MAXMIN" =~ ^[0-9]+$ ]] || { { local _i18n_text=; t _i18n_text cli.options.must_non_negative '--max-min debe ser un entero no negativo'; err "$_i18n_text"; }; exit 2; }
+  [ "${#MAXMIN}" -le 7 ] || { { local _i18n_text=; t _i18n_text cli.options.invalid_value_max_min '--max-min demasiado grande'; err "$_i18n_text"; }; exit 2; }
   MAXMIN=$((10#$MAXMIN))
   if [ -n "$TIEMPO_ARG" ]; then
-    if [ "$MAXMIN" -gt 0 ]; then err "--tiempo y --max-min son incompatibles"; exit 2; fi
+    if [ "$MAXMIN" -gt 0 ]; then { local _i18n_text=; t _i18n_text cli.options.incompatible '--tiempo y --max-min son incompatibles'; err "$_i18n_text"; }; exit 2; fi
     MAXMIN=$((10#$TIEMPO_ARG))
   fi
-  [ -z "$MODO_ARG" ] || [[ "$MODO_ARG" =~ ^[0-9]+$ ]] || { err "--modo debe ser numérico"; exit 2; }
-  case "$TIPO_ARG" in auto|archivo|office|wifi|hash|externo) ;; *) err "--tipo desconocido: $TIPO_ARG"; exit 2;; esac
-  case "$MOTOR_ARG" in auto|hashcat|john) ;; *) err "--motor desconocido: $MOTOR_ARG"; exit 2;; esac
-  case "$CPU_LIMIT" in auto) ;; *[!0-9]*|'') err "--cpu debe ser auto o un entero"; exit 2;; esac
+  [ -z "$MODO_ARG" ] || [[ "$MODO_ARG" =~ ^[0-9]+$ ]] || { { local _i18n_text=; t _i18n_text cli.options.must_numeric '--modo debe ser numérico'; err "$_i18n_text"; }; exit 2; }
+  case "$TIPO_ARG" in auto|archivo|office|wifi|hash|externo) ;; *) { local _i18n_text=; t _i18n_text cli.options.invalid_value_tipo '--tipo desconocido: {tipo_arg}' tipo_arg "$TIPO_ARG"; err "$_i18n_text"; }; exit 2;; esac
+  case "$MOTOR_ARG" in auto|hashcat|john) ;; *) { local _i18n_text=; t _i18n_text cli.options.invalid_value_motor '--motor desconocido: {motor_arg}' motor_arg "$MOTOR_ARG"; err "$_i18n_text"; }; exit 2;; esac
+  case "$CPU_LIMIT" in auto) ;; *[!0-9]*|'') { local _i18n_text=; t _i18n_text cli.options.must_auto_integer '--cpu debe ser auto o un entero'; err "$_i18n_text"; }; exit 2;; esac
   if [[ "$CPU_LIMIT" =~ ^[0-9]+$ ]]; then
-    [ "${#CPU_LIMIT}" -le 5 ] || { err "--cpu demasiado grande"; exit 2; }
+    [ "${#CPU_LIMIT}" -le 5 ] || { { local _i18n_text=; t _i18n_text cli.options.invalid_value_cpu '--cpu demasiado grande'; err "$_i18n_text"; }; exit 2; }
     CPU_LIMIT=$((10#$CPU_LIMIT))
     if ! command -v taskset >/dev/null 2>&1; then
-      aviso "--cpu ignorado: taskset no está instalado"
+      { local _i18n_text=; t _i18n_text cli.options.ignored_taskset_installed '--cpu ignorado: taskset no está instalado'; aviso "$_i18n_text"; }
     else
       local cpus
       cpus=$(python3 - "$CPU_LIMIT" <<'PY'
@@ -3891,7 +3866,7 @@ PY
       CPU_PREFIX=(taskset -c "$cpus")
     fi
   fi
-  case "$CARGA" in [1-4]) ;; *) err "--carga debe ser 1..4"; exit 2;; esac
+  case "$CARGA" in [1-4]) ;; *) { local _i18n_text=; t _i18n_text cli.options.invalid_value_carga '--carga debe ser 1..4'; err "$_i18n_text"; }; exit 2;; esac
   parsear_nivel
   WL_CUSTOM=()
   if [ -n "$WL_ARG" ]; then
@@ -3910,31 +3885,31 @@ PY
     done
     WL_CUSTOM=("${wexp[@]}")
     for wl in "${WL_CUSTOM[@]}"; do
-      [ -f "$wl" ] || { err "lista no encontrada: $wl"; exit 2; }
-      [[ "$wl" != *'|'* && "$wl" != *$'\n'* ]] || { err "ruta de lista no admitida: $wl"; exit 2; }
+      [ -f "$wl" ] || { { local _i18n_text=; t _i18n_text cli.options.list_found 'lista no encontrada: {wl}' wl "$wl"; err "$_i18n_text"; }; exit 2; }
+      [[ "$wl" != *'|'* && "$wl" != *$'\n'* ]] || { { local _i18n_text=; t _i18n_text cli.options.unsupported_list_path 'ruta de lista no admitida: {wl}' wl "$wl"; err "$_i18n_text"; }; exit 2; }
     done
   fi
 }
 
 mostrar_plan_seco(){
   local nivel wl regla
-  printf 'Plan orientativo (sin motores, verificadores ni archivos nuevos): %s · niveles %s\n' "$FMT" "$NIVEL"
+  { local _i18n_text_a= _i18n_text_b= _i18n_field_value= _i18n_field_detail=; printf -v _i18n_field_value %s "$FMT"; printf -v _i18n_field_detail %s "$NIVEL"; t _i18n_text_a bash.mostrar_plan_seco.indicative_plan_engines 'Plan orientativo (sin motores, verificadores ni archivos nuevos): {value}' value "$_i18n_field_value"; t _i18n_text_b bash.mostrar_plan_seco.levels 'niveles {detail}' detail "$_i18n_field_detail"; printf '%s · %s\n' "$_i18n_text_a" "$_i18n_text_b"; }
   for ((nivel=NIVEL_DE; nivel<=NIVEL_HA; nivel++)); do
     if [ "$nivel" -le 4 ]; then
       while IFS='|' read -r wl regla; do
-        [ -n "$wl" ] && printf '  nivel %s: %s%s\n' "$nivel" "$(basename "$wl")" "${regla:+ + regla $regla}"
+        [ -n "$wl" ] && { local _i18n_text_a= _i18n_field_value= _i18n_field_detail= _i18n_field_context=; printf -v _i18n_field_value %s "$nivel"; printf -v _i18n_field_detail %s "$(basename "$wl")"; printf -v _i18n_field_context %s "${regla:+ + regla $regla}"; t _i18n_text_a bash.mostrar_plan_seco.level 'nivel {value}: {detail}{context}' value "$_i18n_field_value" detail "$_i18n_field_detail" context "$_i18n_field_context"; printf '  %s\n' "$_i18n_text_a"; }
       done < <(lista_nivel "$nivel")
     else
-      printf '  nivel 5: máscaras; tablas rainbow sólo para MD5/SHA1 sin salt\n'
+      { local _i18n_text_a=; t _i18n_text_a bash.mostrar_plan_seco.level_masks_rainbow 'nivel 5: máscaras; tablas rainbow sólo para MD5/SHA1 sin salt'; printf '  %s\n' "$_i18n_text_a"; }
     fi
     if [ "$AMPLIAR" -eq 1 ] && [ "$FMT" != externo ]; then
       case "$nivel" in
-        1) printf '  extra: máscara de PIN de 4 cifras (offline)\n';;
-        2) printf '  extra: cambios de caso, años, dos cifras, uniones y PIN de 6 cifras (offline)\n';;
+        1) { local _i18n_text_a=; t _i18n_text_a bash.mostrar_plan_seco.extra_figure_pin 'extra: máscara de PIN de 4 cifras (offline)'; printf '  %s\n' "$_i18n_text_a"; };;
+        2) { local _i18n_text_a=; t _i18n_text_a bash.mostrar_plan_seco.extra_case_changes 'extra: cambios de caso, años, dos cifras, uniones y PIN de 6 cifras (offline)'; printf '  %s\n' "$_i18n_text_a"; };;
       esac
     fi
   done
-  printf 'El modo, las velocidades y la compatibilidad se comprueban al ejecutar.\n'
+  { local _i18n_text_a=; t _i18n_text_a bash.mostrar_plan_seco.mode_speeds_compatibility 'El modo, las velocidades y la compatibilidad se comprueban al ejecutar.'; printf '%s\n' "$_i18n_text_a"; }
   imprimir_pistas
 }
 
@@ -3951,45 +3926,45 @@ cert_crack_cli(){
   local ruta= modo= wl= ultima= dnifmt= juego= long= motor= seco=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      --ruta) [ $# -ge 2 ] || { err 'falta valor para --ruta'; return 2; }; ruta=$2; shift 2;;
-      --modo) [ $# -ge 2 ] || { err 'falta valor para --modo'; return 2; }; modo=$2; shift 2;;
-      --wl|--word-list|--wordlist) [ $# -ge 2 ] || { err 'falta valor para --wl'; return 2; }; wl=$2; shift 2;;
-      --motor) [ $# -ge 2 ] || { err 'falta valor para --motor'; return 2; }; motor=$2; shift 2;;
-      --ultima-palabra) [ $# -ge 2 ] || { err 'falta valor para --ultima-palabra'; return 2; }; ultima=$2; shift 2;;
-      --dni-formato) [ $# -ge 2 ] || { err 'falta valor para --dni-formato'; return 2; }; dnifmt=$2; shift 2;;
-      --juego) [ $# -ge 2 ] || { err 'falta valor para --juego'; return 2; }; juego=$2; shift 2;;
-      --longitud) [ $# -ge 2 ] || { err 'falta valor para --longitud'; return 2; }; long=$2; shift 2;;
+      --ruta) [ $# -ge 2 ] || { { local _i18n_text=; t _i18n_text cli.options.missing_value_ruta 'falta valor para --ruta'; err "$_i18n_text"; }; return 2; }; ruta=$2; shift 2;;
+      --modo) [ $# -ge 2 ] || { { local _i18n_text=; t _i18n_text cli.options.missing_value_modo 'falta valor para --modo'; err "$_i18n_text"; }; return 2; }; modo=$2; shift 2;;
+      --wl|--word-list|--wordlist) [ $# -ge 2 ] || { { local _i18n_text=; t _i18n_text cli.options.missing_value_wl 'falta valor para --wl'; err "$_i18n_text"; }; return 2; }; wl=$2; shift 2;;
+      --motor) [ $# -ge 2 ] || { { local _i18n_text=; t _i18n_text cli.options.missing_value_motor 'falta valor para --motor'; err "$_i18n_text"; }; return 2; }; motor=$2; shift 2;;
+      --ultima-palabra) [ $# -ge 2 ] || { { local _i18n_text=; t _i18n_text cli.options.missing_value_ultima_palabra 'falta valor para --ultima-palabra'; err "$_i18n_text"; }; return 2; }; ultima=$2; shift 2;;
+      --dni-formato) [ $# -ge 2 ] || { { local _i18n_text=; t _i18n_text cli.options.missing_value_dni_formato 'falta valor para --dni-formato'; err "$_i18n_text"; }; return 2; }; dnifmt=$2; shift 2;;
+      --juego) [ $# -ge 2 ] || { { local _i18n_text=; t _i18n_text cli.options.missing_value_juego 'falta valor para --juego'; err "$_i18n_text"; }; return 2; }; juego=$2; shift 2;;
+      --longitud) [ $# -ge 2 ] || { { local _i18n_text=; t _i18n_text cli.options.missing_value_longitud 'falta valor para --longitud'; err "$_i18n_text"; }; return 2; }; long=$2; shift 2;;
       --yes|-y) shift;;
       --dry-run) seco=1; shift;;
-      *) err "opción desconocida: $1"; return 2;;
+      *) { local _i18n_text=; t _i18n_text cli.options.unknown_option 'opción desconocida: {value}' value "$1"; err "$_i18n_text"; }; return 2;;
     esac
   done
   if [ -z "$ruta" ] || [ ! -f "$ruta" ]; then
-    err 'falta --ruta o el fichero no existe'
+    { local _i18n_text=; t _i18n_text bash.cert_crack_cli.missing_file_exist 'falta --ruta o el fichero no existe'; err "$_i18n_text"; }
     return 2
   fi
   if [ -n "$dnifmt" ]; then
-    _dni_fmt_num "$dnifmt" >/dev/null || { err '--dni-formato: mayus|min|guion-mayus|guion-min'; return 2; }
+    _dni_fmt_num "$dnifmt" >/dev/null || { { local _i18n_text=; t _i18n_text bash.cert_crack_cli.mayus_min_guion '--dni-formato: mayus|min|guion-mayus|guion-min'; err "$_i18n_text"; }; return 2; }
   fi
   local tipo cs=
   tipo=$(cert_detectar "$ruta")
   case "$modo" in
     dictionary)
-      [ -n "$wl" ] || { err 'falta --wl (ruta de wordlist o «all»)'; return 2; }
+      [ -n "$wl" ] || { { local _i18n_text=; t _i18n_text bash.cert_crack_cli.wordlist_path_missing 'falta --wl (ruta de wordlist o «all»)'; err "$_i18n_text"; }; return 2; }
       [ "$wl" = all ] && wl=@todos
       if [ "$seco" = 1 ]; then
-        echo "Plan: diccionario $wl contra $ruta (detectado: $tipo, límite $CERT_MAX_INTENTOS)"
+        { local _i18n_text=; t _i18n_text bash.cert_crack_cli.dictionary_vs_detected 'diccionario {wl} contra {ruta} (detectado: {tipo}, límite {cert_max_intentos})' wl "$wl" ruta "$ruta" tipo "$tipo" cert_max_intentos "$CERT_MAX_INTENTOS"; printf 'Plan: %s\n' "$_i18n_text"; }
         return 0
       fi
-      case "$motor" in cpu|gpu) ;; "") ;; *) err '--motor: cpu|gpu'; return 2;; esac
+      case "$motor" in cpu|gpu) ;; "") ;; *) { local _i18n_text=; t _i18n_text bash.cert_crack_cli.cpu_gpu '--motor: cpu|gpu'; err "$_i18n_text"; }; return 2;; esac
       probar_clave_diccionario "$tipo" "$ruta" "$wl" "$ultima" "$motor";;
     brute-cpu|brute-gpu|brute-both)
       if [ -z "$dnifmt" ]; then
-        cs=$(_juego_a_cs "$juego") || { err 'falta --juego (1-8) o --dni-formato'; return 2; }
-        [[ "$long" =~ ^([1-9]|1[0-9]|2[0-4])$ ]] || { err 'falta --longitud (1-24)'; return 2; }
+        cs=$(_juego_a_cs "$juego") || { { local _i18n_text=; t _i18n_text cli.options.invalid_value_juego 'falta --juego (1-8) o --dni-formato'; err "$_i18n_text"; }; return 2; }
+        [[ "$long" =~ ^([1-9]|1[0-9]|2[0-4])$ ]] || { { local _i18n_text=; t _i18n_text cli.options.invalid_value_longitud 'falta --longitud (1-24)'; err "$_i18n_text"; }; return 2; }
       fi
       if [ "$seco" = 1 ]; then
-        echo "Plan: $modo contra $ruta (detectado: $tipo, límite $CERT_MAX_INTENTOS)"
+        { local _i18n_text=; t _i18n_text bash.cert_crack_cli.vs_detected_limit '{modo} contra {ruta} (detectado: {tipo}, límite {cert_max_intentos})' modo "$modo" ruta "$ruta" tipo "$tipo" cert_max_intentos "$CERT_MAX_INTENTOS"; printf 'Plan: %s\n' "$_i18n_text"; }
         return 0
       fi
       case "$modo" in
@@ -4002,7 +3977,7 @@ cert_crack_cli(){
         brute-gpu) probar_clave_gpu "$tipo" "$ruta" "$dnifmt" "$ultima" "$cs" "$long";;
         brute-both) probar_clave_hibrida "$tipo" "$ruta" "$dnifmt" "$cs" "$long";;
       esac;;
-    *) err '--modo: dictionary|brute-cpu|brute-gpu|brute-both'; return 2;;
+    *) { local _i18n_text=; t _i18n_text bash.cert_crack_cli.dictionary_brute_cpu '--modo: dictionary|brute-cpu|brute-gpu|brute-both'; err "$_i18n_text"; }; return 2;;
   esac
 }
 
@@ -4011,12 +3986,12 @@ dni_utils_cli(){
   local modo= valor= cantidad=1 seco=0 salida rc
   while [ $# -gt 0 ]; do
     case "$1" in
-      --modo) [ $# -ge 2 ] || { err 'falta valor para --modo'; return 2; }; modo=$2; shift 2;;
-      --dni) [ $# -ge 2 ] || { err 'falta valor para --dni'; return 2; }; valor=$2; shift 2;;
-      --cantidad) [ $# -ge 2 ] || { err 'falta valor para --cantidad'; return 2; }; cantidad=$2; shift 2;;
+      --modo) [ $# -ge 2 ] || { { local _i18n_text=; t _i18n_text cli.options.missing_value_modo 'falta valor para --modo'; err "$_i18n_text"; }; return 2; }; modo=$2; shift 2;;
+      --dni) [ $# -ge 2 ] || { { local _i18n_text=; t _i18n_text cli.options.missing_value_dni 'falta valor para --dni'; err "$_i18n_text"; }; return 2; }; valor=$2; shift 2;;
+      --cantidad) [ $# -ge 2 ] || { { local _i18n_text=; t _i18n_text cli.options.missing_value_cantidad 'falta valor para --cantidad'; err "$_i18n_text"; }; return 2; }; cantidad=$2; shift 2;;
       --yes|-y) shift;;
       --dry-run) seco=1; shift;;
-      *) err "opción desconocida: $1"; return 2;;
+      *) { local _i18n_text=; t _i18n_text cli.options.unknown_option 'opción desconocida: {value}' value "$1"; err "$_i18n_text"; }; return 2;;
     esac
   done
   # `--modo dni --dni X` (alias sin modo interno) comprueba; `--modo dni`
@@ -4026,18 +4001,18 @@ dni_utils_cli(){
   fi
   case "$modo" in
     comprobar)
-      [ -n "$valor" ] || { err 'falta --dni (p. ej. 12345678Z)'; return 2; }
-      if [ "$seco" = 1 ]; then echo "Plan: comprobar la letra oficial de $valor"; return 0; fi
+      [ -n "$valor" ] || { { local _i18n_text=; t _i18n_text bash.dni_utils_cli.missing_e_g 'falta --dni (p. ej. 12345678Z)'; err "$_i18n_text"; }; return 2; }
+      if [ "$seco" = 1 ]; then { local _i18n_text=; t _i18n_text cli.dni.check_plan 'comprobar la letra oficial de {value}' value "$valor"; printf 'Plan: %s\n' "$_i18n_text"; }; return 0; fi
       rc=0; salida=$(_dni_comprobar "$valor") || rc=$?
       if [ "$rc" = 0 ]; then info "$salida"; else err "$salida"; fi
       return "$rc";;
     aleatorio)
-      [[ "$cantidad" =~ ^[1-9][0-9]{0,3}$ ]] || { err '--cantidad admite 1-10000'; return 2; }
-      if [ "$seco" = 1 ]; then echo "Plan: generar $cantidad DNI(s) aleatorio(s) con letra oficial"; return 0; fi
+      [[ "$cantidad" =~ ^[1-9][0-9]{0,3}$ ]] || { { local _i18n_text=; t _i18n_text bash.dni_utils_cli.supports '--cantidad admite 1-10000'; err "$_i18n_text"; }; return 2; }
+      if [ "$seco" = 1 ]; then { local _i18n_text=; t _i18n_text cli.dni.generate_plan 'generar {cantidad} DNI(s) aleatorio(s) con letra oficial' cantidad "$cantidad"; printf 'Plan: %s\n' "$_i18n_text"; }; return 0; fi
       local d
-      while IFS= read -r d; do info "DNI: $d"; done < <(_dni_aleatorio "$cantidad")
+      while IFS= read -r d; do { local _i18n_text=; t _i18n_text bash.dni_utils_cli.dni 'DNI: {d}' d "$d"; info "$_i18n_text"; }; done < <(_dni_aleatorio "$cantidad")
       return 0;;
-    *) err '--modo: comprobar|aleatorio'; return 2;;
+    *) { local _i18n_text=; t _i18n_text bash.dni_utils_cli.check_random '--modo: comprobar|aleatorio'; err "$_i18n_text"; }; return 2;;
   esac
 }
 
@@ -4046,17 +4021,17 @@ despachar_extra(){
   local -a restantes=()
   while [ $# -gt 0 ]; do
     if [ "$1" = --tipo ]; then
-      [ $# -ge 2 ] || { err "falta valor para --tipo"; exit 2; }
+      [ $# -ge 2 ] || { { local _i18n_text=; t _i18n_text cli.options.missing_value_tipo 'falta valor para --tipo'; err "$_i18n_text"; }; exit 2; }
       tipo=$2
       shift 2
     elif [ "$1" = --modo ] && [[ "${2:-}" != [0-9]* ]]; then
-      [ $# -ge 2 ] || { err "falta valor para --modo"; exit 2; }
+      [ $# -ge 2 ] || { { local _i18n_text=; t _i18n_text cli.options.missing_value_modo 'falta valor para --modo'; err "$_i18n_text"; }; exit 2; }
       # igual que en main: solo pisa el tipo si el nombre es un modo extra
       modo_val=$2
       if es_modo_extra "$2"; then tipo=$(alias_modo "$2"); fi
       shift 2
     elif [ "$1" = --tiempo ]; then
-      [ $# -ge 2 ] || { err "falta valor para --tiempo"; exit 2; }
+      [ $# -ge 2 ] || { { local _i18n_text=; t _i18n_text cli.options.missing_value_tiempo 'falta valor para --tiempo'; err "$_i18n_text"; }; exit 2; }
       tiempo=$2
       shift 2
     elif [ "$1" = --guardar-secretos ]; then
@@ -4089,24 +4064,24 @@ despachar_extra(){
                    wifi-wpsplinter wifi-wep wifi-wpa3 wifi-enterprise wps-pins; do
             [ "$tipo" = "$t" ] && t_ok=1
           done
-          [ "$t_ok" -eq 1 ] || { err "--interfaz retrasar vale solo en los modos WiFi de monitor (no en «$tipo»)"; exit 2; }
+          [ "$t_ok" -eq 1 ] || { { local _i18n_text=; t _i18n_text cli.dispatch.delay_valid_monitor '--interfaz retrasar vale solo en los modos WiFi de monitor (no en «{tipo}»)' tipo "$tipo"; err "$_i18n_text"; }; exit 2; }
           local base_dry=
           case "${restantes[$i_if]}" in
             retrasar:*)
               base_dry=${restantes[$i_if]#retrasar:}
               [ -e "/sys/class/net/$base_dry/wireless" ] \
-                || { err "«$base_dry» no es una interfaz WiFi en /sys/class/net"; exit 2; }
+                || { { local _i18n_text=; t _i18n_text cli.dispatch.wifi_interface_sys '«{base_dry}» no es una interfaz WiFi en /sys/class/net' base_dry "$base_dry"; err "$_i18n_text"; }; exit 2; }
               ;;
             *)
               base_dry=$(mon_base_por_defecto) \
-                || { err "sin interfaz WiFi base para --interfaz retrasar (usa retrasar:<interfaz> o AUDITOR_MON_BASE)"; exit 2; }
+                || { { local _i18n_text=; t _i18n_text cli.dispatch.base_wifi_interface 'sin interfaz WiFi base para --interfaz retrasar (usa retrasar:<interfaz> o AUDITOR_MON_BASE)'; err "$_i18n_text"; }; exit 2; }
               ;;
           esac
           # misma guarda que el menú (mon_retrasar_marcar): no armar sobre una
           # base que ya está en monitor (no sería NUESTRA monitora que
           # restaurar)
           if [ "$(monitor_activo)" = "$base_dry" ]; then
-            err "«$base_dry» ya está en modo monitor: usa su nombre o desactívala antes de usar retrasar"
+            { local _i18n_text=; t _i18n_text cli.dispatch.already_monitor_mode '«{base_dry}» ya está en modo monitor: usa su nombre o desactívala antes de usar retrasar' base_dry "$base_dry"; err "$_i18n_text"; }
             exit 2
           fi
           local seco_dry=0 a_dry
@@ -4115,7 +4090,7 @@ despachar_extra(){
           done
           if [ "$seco_dry" -eq 1 ]; then
             restantes[$i_if]="$base_dry"
-            aviso "monitor diferido: el plan ensaya con $base_dry en gestionada; sin --dry-run la prueba se lanzará en diferido (activar -> prueba -> desactivar + reconectar)"
+            { local _i18n_text=; t _i18n_text cli.dispatch.deferred_monitor_plan 'monitor diferido: el plan ensaya con {base_dry} en gestionada; sin --dry-run la prueba se lanzará en diferido (activar -> prueba -> desactivar + reconectar)' base_dry "$base_dry"; aviso "$_i18n_text"; }
           else
             restantes[$i_if]="@retrasar@$base_dry"
             lanzar_monitor_diferido "$tipo" "$base_dry" "${restantes[@]}"
@@ -4152,19 +4127,19 @@ despachar_extra(){
       [ "$arg" = --dry-run ] && seco=1
     done
     if ! command -v watch >/dev/null 2>&1 || ! command -v nmcli >/dev/null 2>&1; then
-      err "falta watch o nmcli: usa --tipo wifi-escanear (airodump, necesita monitor)"
+      { local _i18n_text=; t _i18n_text cli.dispatch.missing_watch_nmcli 'falta watch o nmcli: usa --tipo wifi-escanear (airodump, necesita monitor)'; err "$_i18n_text"; }
       exit 2
     fi
     if [ "$seco" -eq 1 ]; then
-      echo "Plan: watch -n 5 --color -d 'nmcli --colors yes -f IN-USE,NAME,SSID,BSSID,MODE,CHAN,FREQ,RATE,SIGNAL,BARS,SECURITY,DEVICE,ACTIVE device wifi list --rescan yes' (Ctrl-C para salir)"
+      { local _i18n_text=; t _i18n_text cli.live_scan.exit_hint 'Ctrl-C para salir'; printf 'Plan: %s (%s)\n' 'watch -n 5 --color -d '"'"'nmcli --colors yes -f IN-USE,NAME,SSID,BSSID,MODE,CHAN,FREQ,RATE,SIGNAL,BARS,SECURITY,DEVICE,ACTIVE device wifi list --rescan yes'"'"'' "$_i18n_text"; }
       exit 0
     fi
     if [ -n "$(monitor_activo)" ]; then
-      err "hay una interfaz en modo monitor: nmcli no ve redes así; desactívala primero o usa wifi-escanear"
+      { local _i18n_text=; t _i18n_text cli.dispatch.interface_monitor_mode 'hay una interfaz en modo monitor: nmcli no ve redes así; desactívala primero o usa wifi-escanear'; err "$_i18n_text"; }
       exit 3
     fi
     if [ ! -t 1 ]; then
-      err "sin terminal interactiva para watch: usa --tipo wifi-escanear"
+      { local _i18n_text=; t _i18n_text cli.dispatch.interactive_terminal_watch 'sin terminal interactiva para watch: usa --tipo wifi-escanear'; err "$_i18n_text"; }
       exit 2
     fi
     exec watch -n 5 --color -d 'nmcli --colors yes -f IN-USE,NAME,SSID,BSSID,MODE,CHAN,FREQ,RATE,SIGNAL,BARS,SECURITY,DEVICE,ACTIVE device wifi list --rescan yes'
@@ -4199,12 +4174,12 @@ despachar_extra(){
   if [ -n "$tiempo" ]; then
     case "$tipo" in
       wifi-pmkid|wifi-wps-scan|mitm-arp)
-        [[ "$tiempo" =~ ^[0-9]+$ ]] || { err "--tiempo debe ser un entero"; exit 2; }
+        [[ "$tiempo" =~ ^[0-9]+$ ]] || { { local _i18n_text=; t _i18n_text cli.options.must_integer '--tiempo debe ser un entero'; err "$_i18n_text"; }; exit 2; }
         restantes+=(--segundos "$tiempo");;
       zip-conocido)
-        [[ "$tiempo" =~ ^[0-9]+$ ]] || { err "--tiempo debe ser un entero"; exit 2; }
+        [[ "$tiempo" =~ ^[0-9]+$ ]] || { { local _i18n_text=; t _i18n_text cli.options.must_integer '--tiempo debe ser un entero'; err "$_i18n_text"; }; exit 2; }
         restantes+=(--max-seg "$tiempo");;
-      *) err "--tiempo no aplica al modo $tipo"; exit 2;;
+      *) { local _i18n_text=; t _i18n_text cli.dispatch.apply_mode '--tiempo no aplica al modo {tipo}' tipo "$tipo"; err "$_i18n_text"; }; exit 2;;
     esac
   fi
   case "$tipo" in
@@ -4217,10 +4192,10 @@ despachar_extra(){
       [[ "$lineas" =~ ^[0-9]+$ ]] || lineas=40
       local f; f=$(eventos_log)
       if [ -s "$f" ]; then
-        printf 'Diario de eventos (%s, últimas %s líneas):\n' "$f" "$lineas"
+        { local _i18n_text_a= _i18n_field_value= _i18n_field_detail=; printf -v _i18n_field_value %s "$f"; printf -v _i18n_field_detail %s "$lineas"; t _i18n_text_a cli.dispatch.event_log_last 'Diario de eventos ({value}, últimas {detail} líneas):' value "$_i18n_field_value" detail "$_i18n_field_detail"; printf '%s\n' "$_i18n_text_a"; }
         tail -n "$lineas" -- "$f"
       else
-        info "sin eventos registrados todavía ($f)"
+        { local _i18n_text=; t _i18n_text cli.dispatch.events_recorded_yet 'sin eventos registrados todavía ({f})' f "$f"; info "$_i18n_text"; }
       fi
       return 0;;
     web-login|web-sqli|web-basic) modulo=extras_web.py;;
@@ -4254,7 +4229,7 @@ despachar_extra(){
         arte=$(grep -oE '^ARTEFACTO=.*' "$bitacora" | tail -1 | cut -s -d= -f2-)
         rm -f "$bitacora"
         if [ -n "$arte" ] && [ -f "$arte" ] \
-            && confirmar '¿Crackear ahora con el motor offline (hashcat/john)?'; then
+            && { local _i18n_text=; t _i18n_text cli.dispatch.crack_now_offline '¿Crackear ahora con el motor offline (hashcat/john)?'; confirmar "$_i18n_text"; }; then
           bash "${BASH_SOURCE[0]}" --tipo wifi --yes "$arte"
         fi
         return "$rc"
@@ -4278,7 +4253,7 @@ despachar_extra(){
 # el menú guiado (vía ronda_guiada); en ambos casos un `exit N` aquí sólo
 # termina la ronda actual cuando se llama dentro de un subshell.
 ejecutar_archivo(){
-  if [ ! -f "$RUTA" ]; then err "no existe el fichero: $RUTA"; exit 2; fi
+  if [ ! -f "$RUTA" ]; then { local _i18n_text=; t _i18n_text bash.ejecutar_archivo.file_exist 'no existe el fichero: {ruta}' ruta "$RUTA"; err "$_i18n_text"; }; exit 2; fi
   RUTA=$(readlink -f "$RUTA")
   OBJ_ID=$(python3 -c 'import secrets; print(secrets.token_hex(8))')
   detectar_fmt
@@ -4295,16 +4270,16 @@ ejecutar_archivo(){
   esac
   if [ "$FMT" = externo ]; then
     if [ -z "$EXT_CMD" ] && [ "$SI" -eq 0 ] && [ -t 0 ]; then
-      EXT_CMD=$(preguntar "Formato no reconocido. Verificador (CMD con %P)" "")
+      EXT_CMD=$({ local _i18n_text=; t _i18n_text bash.ejecutar_archivo.unrecognized_format_verifier 'Formato no reconocido. Verificador (CMD con %P)'; preguntar "$_i18n_text" ""; })
     fi
     if [ -z "$EXT_CMD" ]; then
-      err "formato no reconocido: $RUTA"
-      err "define un verificador: --externo-cmd 'herramienta %F %P'"
+      { local _i18n_text=; t _i18n_text bash.ejecutar_archivo.unrecognized_format 'formato no reconocido: {ruta}' ruta "$RUTA"; err "$_i18n_text"; }
+      { local _i18n_text=; t _i18n_text bash.ejecutar_archivo.defines_checker_tool 'define un verificador: --externo-cmd '"'"'herramienta %F %P'"'"''; err "$_i18n_text"; }
       exit 2
     fi
   fi
-  if ! confirmar "¿Preparar y ejecutar la auditoría?"; then
-    info "cancelado"
+  if ! { local _i18n_text=; t _i18n_text bash.ejecutar_archivo.prepare_execute_audit '¿Preparar y ejecutar la auditoría?'; confirmar "$_i18n_text"; }; then
+    { local _i18n_text=; t _i18n_text bash.ejecutar_archivo.canceled cancelado; info "$_i18n_text"; }
     exit 0
   fi
 
@@ -4316,7 +4291,7 @@ ejecutar_archivo(){
   JPOT="$DIR/john.pot"
   PASSFILE="$DIR/password.txt"
   touch "$POT" "$JPOT"
-  info "objetivo ID: $OBJ_ID · tipo: $FMT · trabajo: $DIR"
+  { local _i18n_text=; t _i18n_text bash.ejecutar_archivo.target_id_type 'objetivo ID: {obj_id} · tipo: {fmt} · trabajo: {dir}' obj_id "$OBJ_ID" fmt "$FMT" dir "$DIR"; info "$_i18n_text"; }
 
   if ! convertir; then
     exit 1
@@ -4341,10 +4316,10 @@ ejecutar_archivo(){
     for j in "${JOBS[@]}"; do
       IFS='|' read -r nom mot cand <<<"$j"
       if [ "$(tiempo_trabajo "$cand" "$mot")" -gt $((MAXMIN*60)) ]; then
-        info "omitido por --max-min: $nom"
+        { local _i18n_text=; t _i18n_text bash.ejecutar_archivo.omitted 'omitido por --max-min: {nom}' nom "$nom"; info "$_i18n_text"; }
         JOB_SKIP[$idx]=1
       elif [ "$cand" -eq 0 ]; then
-        aviso "--max-min no puede estimar $nom; permanece en el plan"
+        { local _i18n_text=; t _i18n_text bash.ejecutar_archivo.cannot_estimate_stays '--max-min no puede estimar {nom}; permanece en el plan' nom "$nom"; aviso "$_i18n_text"; }
       fi
       idx=$((idx+1))
     done
@@ -4360,10 +4335,10 @@ ejecutar_archivo(){
       omitidos=$((omitidos+1))
     done
     if [ "$idx" -eq "${#JOBS[@]}" ]; then
-      err "--desde-trabajo: ningún trabajo del plan se llama $DESDE_TRABAJO"
+      { local _i18n_text=; t _i18n_text bash.ejecutar_archivo.job_plan_called '--desde-trabajo: ningún trabajo del plan se llama {desde_trabajo}' desde_trabajo "$DESDE_TRABAJO"; err "$_i18n_text"; }
       exit 2
     fi
-    info "reanudando desde $DESDE_TRABAJO ($omitidos trabajos ya omitidos)"
+    { local _i18n_text=; t _i18n_text bash.ejecutar_archivo.resuming_jobs_already 'reanudando desde {desde_trabajo} ({omitidos} trabajos ya omitidos)' desde_trabajo "$DESDE_TRABAJO" omitidos "$omitidos"; info "$_i18n_text"; }
   fi
 
   mostrar_plan
@@ -4372,7 +4347,7 @@ ejecutar_archivo(){
     [ "${JOB_SKIP[$idx]:-0}" -eq 0 ] && activos=$((activos+1))
   done
   if [ "$activos" -eq 0 ]; then
-    err "no hay trabajos que ejecutar"
+    { local _i18n_text=; t _i18n_text bash.ejecutar_archivo.jobs_execute 'no hay trabajos que ejecutar'; err "$_i18n_text"; }
     exit 1
   fi
   if ejecutar && [ -s "$PASSFILE" ]; then
@@ -4387,7 +4362,7 @@ ejecutar_archivo(){
     local w
     for w in "${WL_CUSTOM[@]}"; do c+=(--wl "$w"); done
     c+=(--desde-trabajo "$FASE_INTERRUMPIDA" "$RUTA")
-    printf '\n[i] Continúa la búsqueda con:'
+    { local _i18n_text_a=; t _i18n_text_a bash.ejecutar_archivo.continue_search 'Continúa la búsqueda con:'; printf '\n[i] %s' "$_i18n_text_a"; }
     local a
     for a in "${c[@]}"; do
       case "$a" in
@@ -4452,7 +4427,7 @@ main(){
   fi
   case "$UI" in
     consola|whiptail|dialog|zenity|kdialog) ;;
-    *) err "UI desconocida: $UI (válida: consola|whiptail|dialog|zenity|kdialog)"; exit 2;;
+    *) { local _i18n_text=; t _i18n_text ui.backend.unknown_ui_valid 'UI desconocida: {ui} (válida: consola|whiptail|dialog|zenity|kdialog)' ui "$UI"; err "$_i18n_text"; }; exit 2;;
   esac
   # el idioma se resuelve ANTES de cualquier mensaje, ayuda o despacho a
   # módulos (AUDITOR_IDIOMA exportado es el canal hacia los extras_*.py)
@@ -4461,7 +4436,7 @@ main(){
     if [ "$UI" != consola ] || [ -t 0 ]; then
       seleccionar_idioma
     else
-      err "--idioma preguntar necesita terminal o interfaz gráfica"; exit 2
+      { local _i18n_text=; t _i18n_text bash.main.ask_need_terminal '--idioma preguntar necesita terminal o interfaz gráfica'; err "$_i18n_text"; }; exit 2
     fi
   fi
   if es_modo_extra "$modo_extra"; then

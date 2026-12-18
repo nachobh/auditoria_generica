@@ -5,6 +5,7 @@ No envía peticiones a servicios ni ejecuta payloads de corrupción de memoria.
 Detecta runtimes instalados/en uso, CPU e intrínseca Base64; opcionalmente
 señala referencias a Base64 y versiones declaradas en un árbol de proyecto.
 """
+from i18n import t
 import argparse
 import os
 from pathlib import Path
@@ -69,11 +70,11 @@ def version_verdict(output):
     major, rest = parse_version(output)
     if major not in FIXED or rest is None:
         if major == 8:
-            return "REVISAR_VENDOR", "solo Oracle Java 8 performance builds 8u511 están identificadas como afectadas"
-        return "NO_EVALUADO", "rama/version no incluida en la matriz de este comprobador"
+            return (t('java.version_verdict.vendor_review', 'REVISAR_VENDOR')), (t('java.version_verdict.vendor_scope', 'solo Oracle Java 8 performance builds 8u511 están identificadas como afectadas'))
+        return (t('java.version_verdict.not_evaluated', 'NO_EVALUADO')), (t('java.version_verdict.unsupported_version', 'rama/version no incluida en la matriz de este comprobador'))
     padded = (rest + (0, 0, 0))[:3]
-    return ("AFECTADA" if padded < FIXED[major] else "PARCHEADA",
-            f"rama {major}; mínimo corregido {major}.{'.'.join(map(str, FIXED[major]))}")
+    return ((t('java.version_verdict.affected', 'AFECTADA')) if padded < FIXED[major] else (t('java.version_verdict.patched', 'PARCHEADA')),
+            (t('java.version_verdict.version_detail', 'rama {value}; mínimo corregido {detail}.{extra}', value=major, detail=major, extra='.'.join(map(str, FIXED[major])))))
 
 
 def dpkg_owner(binary):
@@ -99,12 +100,12 @@ def assess_binary(binary, label="JVM"):
     if pkg in DEBIAN_FIXED and pkgver and shutil.which("dpkg"):
         cmp = subprocess.run(["dpkg", "--compare-versions", pkgver, "ge",
                               DEBIAN_FIXED[pkg]]).returncode == 0
-        verdict = "PARCHEADA" if cmp else "AFECTADA"
-        detail = f"paquete Debian {pkg} {pkgver}; fix {DEBIAN_FIXED[pkg]}"
+        verdict = (t('java.assess_binary.patched', 'PARCHEADA')) if cmp else (t('java.assess_binary.affected', 'AFECTADA'))
+        detail = (t('java.assess_binary.package_fix', 'paquete Debian {value} {detail}; fix {extra}', value=pkg, detail=pkgver, extra=DEBIAN_FIXED[pkg]))
     print(f"[{verdict}] {label}: {binary} — {detail}")
     print("       " + output.strip().replace("\n", " | "))
     if pkg:
-        print(f"       paquete: {pkg} {pkgver}")
+        print(('       ' + t('java.assess_binary.package', 'paquete: {value} {detail}', value=pkg, detail=pkgver)))
     return True
 
 
@@ -140,14 +141,14 @@ def cpu_features():
     missing = FEATURES - flags
     machine = platform.machine().lower()
     if machine not in {"x86_64", "amd64"}:
-        print(f"[OK] CPU: arquitectura {machine or 'desconocida'}; el vector AVX-512 x86-64 descrito no aplica")
+        print((t('java.cpu_features.architecture_not_applicable', '[OK] CPU: arquitectura {value}; el vector AVX-512 x86-64 descrito no aplica', value=machine or t('java.cpu_features.unknown', 'desconocida'))))
         return False
     if not flags:
-        print("[?] CPU: no se pudieron leer las flags del procesador")
+        print((t('java.cpu_features.flags_unavailable', '[?] CPU: no se pudieron leer las flags del procesador')))
     elif missing:
-        print(f"[OK] CPU: no presenta todas las extensiones requeridas; faltan {', '.join(sorted(missing))}")
+        print((t('java.cpu_features.missing_extensions', '[OK] CPU: no presenta todas las extensiones requeridas; faltan {value}', value=', '.join(sorted(missing)))))
     else:
-        print(f"[RIESGO] CPU: cumple condiciones x86-64 ({', '.join(sorted(FEATURES))})")
+        print((t('java.cpu_features.cpu_risk', '[RIESGO] CPU: cumple condiciones x86-64 ({value})', value=', '.join(sorted(FEATURES)))))
     return not missing and bool(flags)
 
 
@@ -156,10 +157,10 @@ def intrinsic(binary):
                "-version"], timeout=15)
     m = re.search(r"UseBASE64Intrinsics\s*=\s*(true|false)", out, re.I)
     if not m:
-        print(f"[?] Intrínseca Base64: no se pudo consultar en {binary}")
+        print((t('java.intrinsic.intrinsic_unknown', '[?] Intrínseca Base64: no se pudo consultar en {value}', value=binary)))
         return None
     active = m.group(1).lower() == "true"
-    print(f"[{'RIESGO' if active else 'OK'}] UseBASE64Intrinsics={str(active).lower()} en {binary}")
+    print((t('java.intrinsic.intrinsic_status', '[{value}] UseBASE64Intrinsics={detail} en {extra}', value=t('java.intrinsic.risk', 'RIESGO') if active else 'OK', detail=str(active).lower(), extra=binary)))
     return active
 
 
@@ -189,19 +190,19 @@ def running_jvms():
                      "-XX:UseAVX=2" in opts)
         active.append((p.name, exe, mitigated))
     if not active:
-        print("[i] JVM activas: no se detectaron procesos Java accesibles")
+        print(('[i] ' + t('java.running_jvms.no_processes', 'JVM activas: no se detectaron procesos Java accesibles')))
     for pid, exe, mitigated in active:
-        state = "mitigación visible en argumentos/entorno" if mitigated else "sin mitigación visible; requiere revisión/reinicio tras parchear"
-        print(f"[i] JVM activa PID {pid}: {exe} — {state}")
-        assess_binary(exe, f"JVM activa PID {pid}")
+        state = (t('java.running_jvms.mitigation_visible', 'mitigación visible en argumentos/entorno')) if mitigated else (t('java.running_jvms.mitigation_missing', 'sin mitigación visible; requiere revisión/reinicio tras parchear'))
+        print(('[i] ' + t('java.running_jvms.active_jvm', 'JVM activa PID {value}: {detail} — {extra}', value=pid, detail=exe, extra=state)))
+        assess_binary(exe, (t('java.running_jvms.active_label', 'JVM activa PID {value}', value=pid)))
 
 
 def scan_project(root):
     root = Path(root).expanduser().resolve()
     if not root.is_dir():
-        print(f"[!] Ruta de proyecto inexistente o no es directorio: {root}")
+        print(('[!] ' + t('java.scan_project.invalid_project', 'Ruta de proyecto inexistente o no es directorio: {value}', value=root)))
         return 2
-    print(f"\n=== Indicadores estáticos en {root} ===")
+    print(('\n' + t('java.scan_project.static_heading', '=== Indicadores estáticos en {value} ===', value=root)))
     seen = 0
     hits = 0
     patterns = [re.compile(r"Base64\s*\.\s*(?:getDecoder|getMimeDecoder|getUrlDecoder)\s*\(\s*\)\s*\.\s*decode\s*\("),
@@ -216,7 +217,7 @@ def scan_project(root):
                 continue
             seen += 1
             if seen > 5000:
-                print("[i] límite de 5000 ficheros alcanzado")
+                print(('[i] ' + t('java.scan_project.file_limit', 'límite de 5000 ficheros alcanzado')))
                 break
             try:
                 lines = path.read_text(errors="ignore").splitlines()
@@ -225,36 +226,36 @@ def scan_project(root):
             for no, line in enumerate(lines, 1):
                 for idx, pat in enumerate(patterns):
                     if pat.search(line):
-                        label = ("uso potencial de Base64; confirmar que los datos son controlables por atacante"
-                                 if idx == 0 else "declaración de runtime/versión; no equivale por sí sola a vulnerabilidad")
-                        print(f"[INDICIO] {path.relative_to(root)}:{no}: {label}")
+                        label = ((t('java.scan_project.base64_indicator', 'uso potencial de Base64; confirmar que los datos son controlables por atacante'))
+                                 if idx == 0 else (t('java.scan_project.runtime_indicator', 'declaración de runtime/versión; no equivale por sí sola a vulnerabilidad')))
+                        print((t('java.scan_project.indicator', '[INDICIO] {value}:{detail}: {extra}', value=path.relative_to(root), detail=no, extra=label)))
                         print(f"         {line.strip()[:220]}")
                         hits += 1
                         break
     if not hits:
-        print("[i] Sin coincidencias en los ficheros examinados; no demuestra ausencia de Base64 ni de vulnerabilidad")
-    print(f"[i] Ficheros examinados: {min(seen, 5000)}")
+        print(('[i] ' + t('java.scan_project.no_matches', 'Sin coincidencias en los ficheros examinados; no demuestra ausencia de Base64 ni de vulnerabilidad')))
+    print(('[i] ' + t('java.scan_project.examined_files', 'Ficheros examinados: {value}', value=min(seen, 5000))))
     return 0
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="extras_java.py",
-        description=f"Auditoría no destructiva de {CVE} (Java4Shell)")
+        description=(t('java.main.description', 'Auditoría no destructiva de {value} (Java4Shell)', value=CVE)))
     ap.add_argument("modo", choices=["java-audit"])
-    ap.add_argument("--ruta", help="directorio de proyecto para inspección estática")
+    ap.add_argument("--ruta", help=(t('java.main.project_help', 'directorio de proyecto para inspección estática')))
     a = ap.parse_args(argv)
-    print(f"=== {CVE} / Java4Shell — comprobación local no destructiva ===")
+    print((t('java.main.heading', '=== {value} / Java4Shell — comprobación local no destructiva ===', value=CVE)))
     cpurisk = cpu_features()
     binaries = installed_jvms()
     if not binaries:
-        print("[?] No se encontró una JVM instalada en rutas habituales")
+        print((t('java.main.no_jvm', '[?] No se encontró una JVM instalada en rutas habituales')))
     for binary in binaries:
         if assess_binary(binary):
             active = intrinsic(binary)
             if cpurisk and active:
-                print("[!] Esta JVM reúne las condiciones de versión/CPU/intrínseca; el riesgo efectivo depende de entrada Base64 controlable por atacante.")
+                print(('[!] ' + t('java.main.exposure_warning', 'Esta JVM reúne las condiciones de versión/CPU/intrínseca; el riesgo efectivo depende de entrada Base64 controlable por atacante.')))
     running_jvms()
-    print("\n[NO EXPLOTADO] No se envía payload de corrupción de memoria: podría causar DoS o RCE. La auditoría confirma condiciones de exposición, no demuestra explotación remota.")
+    print(('\n' + t('java.main.no_exploit', '[NO EXPLOTADO] No se envía payload de corrupción de memoria: podría causar DoS o RCE. La auditoría confirma condiciones de exposición, no demuestra explotación remota.')))
     if a.ruta:
         return scan_project(a.ruta)
     return 0

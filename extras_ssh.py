@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Auditoría SSH acotada: intentos de contraseña con sshpass sobre objetivos autorizados."""
 
+from i18n import t
 import argparse
 import os
 from pathlib import Path
@@ -20,7 +21,7 @@ def ruta_lista(ruta):
         try:
             return Path(pwd.getpwnam(os.environ["SUDO_USER"]).pw_dir) / ruta[2:]
         except KeyError as exc:
-            raise ValueError("usuario original de sudo no encontrado") from exc
+            raise ValueError((t('ssh.ruta_lista.missing_sudo_user', 'usuario original de sudo no encontrado'))) from exc
     return Path(ruta).expanduser()
 
 
@@ -37,21 +38,20 @@ def candidatos(ruta, maximo):
 
 def ssh_brute(host, usuario, lista, limite, seco=False):
     if not HOST.match(host):
-        raise ValueError("destino inválido: usa host o host:puerto")
+        raise ValueError((t('ssh.ssh_brute.invalid_host', 'destino inválido: usa host o host:puerto')))
     if not USUARIO.match(usuario):
-        raise ValueError("usuario inválido")
+        raise ValueError((t('ssh.ssh_brute.invalid_user', 'usuario inválido')))
     if not 1 <= limite <= 200:
-        raise ValueError("--limite-intentos debe estar entre 1 y 200")
+        raise ValueError((t('ssh.ssh_brute.invalid_limit', '--limite-intentos debe estar entre 1 y 200')))
     lista = ruta_lista(lista)
     if not lista.is_file():
-        raise ValueError("lista de candidatos no encontrada")
+        raise ValueError((t('ssh.ssh_brute.missing_candidates', 'lista de candidatos no encontrada')))
     if seco:
-        print(f"Plan: hasta {limite} candidatos de {lista.name} contra {usuario}@{host} "
-              "con sshpass; sin guardar contraseñas")
+        print(('Plan: ' + t('ssh.ssh_brute.plan', 'hasta {value} candidatos de {detail} contra {extra}@{context} con sshpass; sin guardar contraseñas', value=limite, detail=lista.name, extra=usuario, context=host)))
         return 0
     sshpass, ssh = shutil.which("sshpass"), shutil.which("ssh")
     if not (sshpass and ssh):
-        raise ValueError("faltan sshpass y/o ssh (sudo apt-get install -y sshpass openssh-client)")
+        raise ValueError((t('ssh.ssh_brute.missing_tools', 'faltan sshpass y/o ssh (sudo apt-get install -y sshpass openssh-client)')))
     hechos = 0
     for candidato in candidatos(lista, limite):
         orden = [sshpass, "-e", ssh,
@@ -69,39 +69,36 @@ def ssh_brute(host, usuario, lista, limite, seco=False):
             proceso = subprocess.run(orden, capture_output=True, timeout=30,
                                      check=False, env=entorno)
         except subprocess.TimeoutExpired:
-            print(f"Tiempo agotado en el intento {hechos + 1}; estado desconocido")
+            print((t('ssh.ssh_brute.timeout', 'Tiempo agotado en el intento {value}; estado desconocido', value=hechos + 1)))
             return 3
         hechos += 1
         salida = proceso.stderr.decode(errors="replace").lower()
         if proceso.returncode == 0:
             if os.environ.get("AUDITOR_MOSTRAR_SECRETOS") == "1":
-                print(f"Acceso SSH confirmado tras {hechos} intentos; "
-                      f"contraseña: {candidato}")
+                print((t('ssh.login.password_success', 'Acceso SSH confirmado tras {attempts} intentos; contraseña:', attempts=hechos) + " " + candidato))
             else:
-                print(f"Acceso SSH confirmado tras {hechos} intentos; "
-                      "candidato oculto (--mostrar-secretos para verla)")
+                print((t('ssh.ssh_brute.hidden_candidate', 'Acceso SSH confirmado tras {value} intentos; candidato oculto (--mostrar-secretos para verla)', value=hechos)))
             return 0
         if "too many authentication failures" in salida or "connection closed" in salida:
-            print(f"El servidor limita intentos tras {hechos}; prueba detenida por cortesía")
+            print((t('ssh.ssh_brute.server_limit', 'El servidor limita intentos tras {value}; prueba detenida por cortesía', value=hechos)))
             return 3
         # 255 sin «permission denied» = error de ssh (conexión rechazada, host
         # desconocido, caída...), no contraseña rechazada: no seguir gastando intentos.
         # Código 5 de sshpass sí es rechazo explícito de contraseña.
         if "permission denied" not in salida and proceso.returncode != 5:
             if proceso.returncode == 255:
-                print(f"Error de conexión ssh (código 255) en el intento {hechos}: "
-                      "no es un rechazo de contraseña; prueba inconcluyente")
-                print(f"detalle: {salida.strip()[:200]}")
+                print((t('ssh.ssh_brute.connection_error', 'Error de conexión ssh (código 255) en el intento {value}: no es un rechazo de contraseña; prueba inconcluyente', value=hechos)))
+                print((t('ssh.ssh_brute.error_detail', 'detalle: {value}', value=salida.strip()[:200])))
                 return 3
-            print(f"Respuesta inesperada de ssh (código {proceso.returncode}); se detiene la prueba")
+            print((t('ssh.ssh_brute.unexpected_response', 'Respuesta inesperada de ssh (código {value}); se detiene la prueba', value=proceso.returncode)))
             return 3
-    unidad = "intento" if hechos == 1 else "intentos"
-    print(f"Sin acceso en {hechos} {unidad}; no demuestra que la contraseña sea fuerte")
+    unidad = (t('ssh.ssh_brute.attempt_singular', 'intento')) if hechos == 1 else (t('ssh.ssh_brute.attempt_plural', 'intentos'))
+    print((t('ssh.ssh_brute.no_access', 'Sin acceso en {value} {detail}; no demuestra que la contraseña sea fuerte', value=hechos, detail=unidad)))
     return 1
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=t('ssh.main.description', 'Auditoría SSH acotada: intentos de contraseña con sshpass sobre objetivos autorizados.'))
     sub = parser.add_subparsers(dest="accion", required=True)
     br = sub.add_parser("ssh-brute")
     br.add_argument("--host", required=True)

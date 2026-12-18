@@ -202,14 +202,121 @@ class RespaldosLiterales(unittest.TestCase):
 
     def test_literales_bash_coinciden(self):
         es = json.loads((AQUI / "i18n" / "es.json").read_text(encoding="utf-8"))
-        texto = (AQUI / "auditor_generico.sh").read_text(encoding="utf-8")
         import re
-        for m in re.finditer(r"^\s*t \w+ ([a-z][a-z0-9_.]*) '([^']*)'",
-                             texto, re.M):
-            clave, literal = m.group(1), m.group(2)
-            if clave in es:
+        import shlex
+        llamadas = 0
+        for ruta in sorted(AQUI.glob("*.sh")):
+            texto = ruta.read_text(encoding="utf-8")
+            for m in re.finditer(
+                    r"\b(?:t\s+[A-Za-z_]\w*|tr_)\s+"
+                    r"([a-z][a-z0-9_.]*)\s+(?=['\"])", texto):
+                clave = m.group(1)
+                lexer = shlex.shlex(texto[m.end():], posix=True,
+                                    punctuation_chars=True)
+                lexer.whitespace_split = True
+                literal = lexer.get_token()
+                self.assertIn(clave, es, f"{ruta.name}: {clave}")
                 self.assertEqual(literal, es[clave],
-                                 f"respaldo divergente en {clave}")
+                                 f"{ruta.name}: respaldo divergente en {clave}")
+                llamadas += 1
+        self.assertGreater(llamadas, 0)
+
+    def test_literales_python_coinciden(self):
+        import ast
+        es = json.loads((AQUI / "i18n" / "es.json").read_text(encoding="utf-8"))
+        llamadas = 0
+        for ruta in sorted(AQUI.glob("*.py")):
+            if ruta.name.startswith("test_") or ruta.name == "i18n.py":
+                continue
+            for nodo in ast.walk(ast.parse(ruta.read_text(encoding="utf-8"))):
+                if not (isinstance(nodo, ast.Call)
+                        and isinstance(nodo.func, ast.Name)
+                        and nodo.func.id == "t"):
+                    continue
+                self.assertGreaterEqual(len(nodo.args), 2, ruta.name)
+                clave, literal = nodo.args[:2]
+                self.assertIsInstance(clave, ast.Constant, ruta.name)
+                self.assertIsInstance(literal, ast.Constant, ruta.name)
+                assert isinstance(clave, ast.Constant)
+                assert isinstance(literal, ast.Constant)
+                self.assertIsInstance(clave.value, str, ruta.name)
+                self.assertIsInstance(literal.value, str, ruta.name)
+                self.assertIn(clave.value, es, f"{ruta.name}:{nodo.lineno}")
+                self.assertEqual(literal.value, es[clave.value],
+                                 f"{ruta.name}:{nodo.lineno}: {clave.value}")
+                llamadas += 1
+        self.assertGreater(llamadas, 0)
+
+
+class Integracion(unittest.TestCase):
+    def ejecutar(self, args, idioma="en", entrada=None, cwd=None):
+        with tempfile.TemporaryDirectory() as td:
+            return subprocess.run(
+                args, input=entrada, capture_output=True, text=True,
+                env=_env_base(td, AUDITOR_IDIOMA=idioma), cwd=cwd or td,
+                timeout=60, check=False)
+
+    def test_plan_php_directo_y_despachado_iguales_en(self):
+        directo = self.ejecutar([sys.executable, str(AQUI / "extras_php.py"),
+                                 "php-checklist", "--dry-run"])
+        despachado = self.ejecutar(["bash", AUDITOR, "--idioma", "en",
+                                    "--dry-run", "--tipo", "php-checklist"])
+        self.assertEqual(directo.returncode, 0, directo.stderr)
+        self.assertEqual(despachado.returncode, 0, despachado.stderr)
+        self.assertEqual(directo.stdout, despachado.stdout)
+        self.assertEqual(directo.stdout,
+                         "Plan: print the classic PHP checklist (14 vectors, no network)\n")
+        self.assertEqual(directo.stderr + despachado.stderr, "")
+
+    def test_plan_dni_en(self):
+        r = self.ejecutar(["bash", AUDITOR, "--dry-run", "--tipo", "dni-utils",
+                           "--modo", "comprobar", "--dni", "12345678Z"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "Plan: check the official letter for 12345678Z\n")
+
+    def test_ayuda_en_desde_otro_directorio(self):
+        r = self.ejecutar(["bash", AUDITOR, "--help"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("--idioma", r.stdout)
+        self.assertNotIn("auditoría guiada de contraseñas", r.stdout)
+        self.assertNotIn("Variables de entorno", r.stdout)
+        self.assertEqual(r.stderr, "")
+
+    def test_error_propio_python_en(self):
+        r = self.ejecutar([sys.executable, str(AQUI / "extras_php.py"),
+                           "php-audit", "--url", "invalid", "--dry-run"])
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--url", r.stderr)
+        self.assertNotIn("debe ser", r.stderr)
+        self.assertEqual(r.stdout, "")
+
+    def test_menu_anidado_en(self):
+        r = self.ejecutar(["bash", AUDITOR], entrada="2\n4\n0\n0\n0\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("WPS", r.stdout)
+        self.assertNotIn("Ataque", r.stdout)
+        self.assertNotIn("Volver", r.stdout)
+        filas = [linea for linea in r.stdout.splitlines()
+                 if linea.startswith("  ") and ") " in linea]
+        self.assertTrue(filas)
+        for fila in filas:
+            self.assertRegex(fila, r"^  [0-9]+\) [^\r\n]+$")
+
+    def test_confirmacion_en_no_cambia_consentimiento_es(self):
+        # Cargar sólo las definiciones, sin ejecutar main ni operaciones de red.
+        texto = (AQUI / "auditor_generico.sh").read_text(encoding="utf-8")
+        inicio = texto.index("\nconfirmar(){") + 1
+        fin = texto.index("\n}\n", inicio) + 3
+        funcion = texto[inicio:fin]
+        for idioma, respuesta, esperado in (("es", "yes", 1), ("es", "sí", 0),
+                                             ("en", "yes", 0), ("en", "", 1)):
+            with self.subTest(idioma=idioma, respuesta=respuesta):
+                guion = ("source \"$1/i18n.sh\"; SI=0; UI=consola; "
+                         "sesion_condenada_file(){ printf /nonexistent-kit-sentinel; };\n"
+                         + funcion + '\nconfirmar "test"')
+                r = self.ejecutar(["bash", "-c", guion, "--", str(AQUI)],
+                                   idioma=idioma, entrada=respuesta + "\n")
+                self.assertEqual(r.returncode, esperado, r.stderr)
 
 
 if __name__ == "__main__":

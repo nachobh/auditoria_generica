@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Pruebas web acotadas para cuentas y formularios autorizados."""
 
+from i18n import t
 import argparse
 import http.cookiejar
 import os
@@ -20,12 +21,12 @@ class SinRedireccion(HTTPRedirectHandler):
 def validar_url(url):
     partes = urlsplit(url)
     if partes.username or partes.password or partes.fragment:
-        raise ValueError("URL con credenciales o fragmento no admitida")
+        raise ValueError((t('web.validar_url.invalid_url', 'URL con credenciales o fragmento no admitida')))
     if partes.scheme == "https" and partes.hostname:
         return url
     if partes.scheme == "http" and partes.hostname in {"127.0.0.1", "localhost", "::1"}:
         return url
-    raise ValueError("usa HTTPS o HTTP en localhost")
+    raise ValueError((t('web.validar_url.insecure_url', 'usa HTTPS o HTTP en localhost')))
 
 
 def consultar(opener, url, datos=None):
@@ -57,7 +58,7 @@ def ruta_lista(ruta):
         try:
             return Path(pwd.getpwnam(os.environ["SUDO_USER"]).pw_dir) / ruta[2:]
         except KeyError as exc:
-            raise ValueError("usuario original de sudo no encontrado") from exc
+            raise ValueError((t('web.ruta_lista.missing_sudo_user', 'usuario original de sudo no encontrado'))) from exc
     return Path(ruta).expanduser()
 
 
@@ -65,23 +66,23 @@ def login(url, usuario, lista, limite, seco=False, pausa=1):
     validar_url(url)
     lista = ruta_lista(lista)
     if not 1 <= limite <= 50:
-        raise ValueError("--limite-intentos debe estar entre 1 y 50")
+        raise ValueError((t('web.login.invalid_limit', '--limite-intentos debe estar entre 1 y 50')))
     if not usuario or len(usuario) > 64 or "\n" in usuario or "\r" in usuario:
-        raise ValueError("indica un usuario válido")
+        raise ValueError((t('web.login.invalid_user', 'indica un usuario válido')))
     if not Path(lista).is_file():
-        raise ValueError("lista de candidatos no encontrada")
+        raise ValueError((t('web.login.missing_candidates', 'lista de candidatos no encontrada')))
     if seco:
-        print(f"Plan: hasta {limite} primeros candidatos válidos de la lista en {url}; sin guardar candidatos")
+        print(('Plan: ' + t('web.login.plan', 'hasta {value} primeros candidatos válidos de la lista en {detail}; sin guardar candidatos', value=limite, detail=url)))
         return 0
     cookies = http.cookiejar.CookieJar()
     opener = build_opener(HTTPCookieProcessor(cookies), SinRedireccion())
     try:
         estado, _, _ = consultar(opener, url)
     except (URLError, TimeoutError) as exc:
-        print(f"No se pudo cargar el formulario: {exc}")
+        print((t('web.login.form_error', 'No se pudo cargar el formulario: {value}', value=exc)))
         return 3
     if estado != 200:
-        print(f"La página de acceso respondió HTTP {estado}; no se enviaron intentos")
+        print((t('web.login.form_http_error', 'La página de acceso respondió HTTP {value}; no se enviaron intentos', value=estado)))
         return 3
     hechos = 0
     for candidato in candidatos(lista, limite):
@@ -90,27 +91,25 @@ def login(url, usuario, lista, limite, seco=False, pausa=1):
         try:
             estado, _, _ = consultar(opener, url, datos)
         except (URLError, TimeoutError) as exc:
-            print(f"Error de conexión en el intento {hechos + 1}; estado desconocido: {exc}")
+            print((t('web.login.connection_error', 'Error de conexión en el intento {value}; estado desconocido: {detail}', value=hechos + 1, detail=exc)))
             return 3
         hechos += 1
         if any(cookie.name.startswith("wordpress_logged_in_") for cookie in cookies):
             if os.environ.get("AUDITOR_MOSTRAR_SECRETOS") == "1":
-                print(f"Acceso confirmado tras {hechos} intentos; "
-                      f"contraseña: {candidato}")
+                print((t('web.login.password_success', 'Acceso confirmado tras {attempts} intentos; contraseña:', attempts=hechos) + " " + candidato))
             else:
-                print(f"Acceso confirmado tras {hechos} intentos; "
-                      "candidato oculto (--mostrar-secretos para verla)")
+                print((t('web.login.hidden_candidate', 'Acceso confirmado tras {value} intentos; candidato oculto (--mostrar-secretos para verla)', value=hechos)))
             return 0
         if estado in {403, 429}:
-            print(f"Control o bloqueo observado: HTTP {estado} tras {hechos} intentos")
+            print((t('web.login.control_observed', 'Control o bloqueo observado: HTTP {value} tras {detail} intentos', value=estado, detail=hechos)))
             return 0
         if estado not in {200, 301, 302, 303}:
-            print(f"Respuesta inesperada HTTP {estado}; se detiene la prueba")
+            print((t('web.login.unexpected_response', 'Respuesta inesperada HTTP {value}; se detiene la prueba', value=estado)))
             return 3
         if hechos < limite:
             time.sleep(pausa)
-    unidad = "intento" if hechos == 1 else "intentos"
-    print(f"Sin acceso confirmado en {hechos} {unidad}; no demuestra ausencia de protección")
+    unidad = (t('web.login.attempt_singular', 'intento')) if hechos == 1 else (t('web.login.attempt_plural', 'intentos'))
+    print((t('web.login.no_access', 'Sin acceso confirmado en {value} {detail}; no demuestra ausencia de protección', value=hechos, detail=unidad)))
     return 1
 
 
@@ -124,9 +123,9 @@ def url_con_parametro(url, nombre, valor):
 def sqli(url, parametro, valor, indicador, seco=False):
     validar_url(url)
     if not parametro or not indicador or len(parametro) > 64 or len(valor) > 128 or len(indicador) > 128:
-        raise ValueError("indica --param y --indicador")
+        raise ValueError((t('web.sqli.missing_parameters', 'indica --param y --indicador')))
     if seco:
-        print(f"Plan: tres consultas GET al formulario {url}; parámetro={parametro}; sin extraer datos")
+        print(('Plan: ' + t('web.sqli.plan', 'tres consultas GET al formulario {value}; parámetro={detail}; sin extraer datos', value=url, detail=parametro)))
         return 0
     opener = build_opener(SinRedireccion())
     pruebas = (valor, valor + "' AND '1'='1", valor + "' AND '1'='2")
@@ -135,16 +134,16 @@ def sqli(url, parametro, valor, indicador, seco=False):
         try:
             estado, _, cuerpo = consultar(opener, url_con_parametro(url, parametro, prueba))
         except (URLError, TimeoutError) as exc:
-            print(f"Error de conexión: {exc}")
+            print((t('web.sqli.connection_error', 'Error de conexión: {value}', value=exc)))
             return 3
         if estado != 200:
-            print(f"Respuesta HTTP {estado}; resultado inconcluyente")
+            print((t('web.sqli.http_inconclusive', 'Respuesta HTTP {value}; resultado inconcluyente', value=estado)))
             return 3
         observaciones.append(indicador.encode() in cuerpo)
     if observaciones == [True, True, False]:
-        print("Diferencia compatible con SQLi booleana; requiere confirmación manual")
+        print((t('web.sqli.boolean_difference', 'Diferencia compatible con SQLi booleana; requiere confirmación manual')))
         return 0
-    print("No se observó el patrón de SQLi booleana; resultado inconcluyente")
+    print((t('web.sqli.boolean_absent', 'No se observó el patrón de SQLi booleana; resultado inconcluyente')))
     return 1
 
 
@@ -153,14 +152,13 @@ def basic(url, usuario, lista, limite, seco=False, pausa=1):
     validar_url(url)
     lista = ruta_lista(lista)
     if not 1 <= limite <= 200:
-        raise ValueError("--limite-intentos debe estar entre 1 y 200")
+        raise ValueError((t('web.basic.invalid_limit', '--limite-intentos debe estar entre 1 y 200')))
     if not usuario or len(usuario) > 64 or "\n" in usuario or "\r" in usuario:
-        raise ValueError("indica un usuario válido")
+        raise ValueError((t('web.basic.invalid_user', 'indica un usuario válido')))
     if not lista.is_file():
-        raise ValueError("lista de candidatos no encontrada")
+        raise ValueError((t('web.basic.missing_candidates', 'lista de candidatos no encontrada')))
     if seco:
-        print(f"Plan: hasta {limite} candidatos contra HTTP Basic de {url} como {usuario}; "
-              "sin guardar candidatos")
+        print(('Plan: ' + t('web.basic.plan', 'hasta {value} candidatos contra HTTP Basic de {detail} como {extra}; sin guardar candidatos', value=limite, detail=url, extra=usuario)))
         return 0
     import base64
     opener = build_opener(SinRedireccion())
@@ -181,7 +179,7 @@ def basic(url, usuario, lista, limite, seco=False, pausa=1):
             exc.close()
             return estado, cabeceras
         except (URLError, TimeoutError) as exc:
-            print(f"Error de conexión; estado desconocido: {exc}")
+            print((t('web.consultar.connection_error', 'Error de conexión; estado desconocido: {value}', value=exc)))
             return None
 
     # Comprobar el reto sin enviar una credencial de autenticación.
@@ -190,7 +188,7 @@ def basic(url, usuario, lista, limite, seco=False, pausa=1):
         return 3
     estado_sonda, cabeceras = sonda
     if estado_sonda != 401 or "basic" not in cabeceras.get("WWW-Authenticate", "").lower():
-        print(f"El recurso respondió {estado_sonda} sin un reto HTTP Basic; test no aplicable")
+        print((t('web.basic.no_challenge', 'El recurso respondió {value} sin un reto HTTP Basic; test no aplicable', value=estado_sonda)))
         return 3
     hechos = 0
     for candidato in candidatos(lista, limite):
@@ -205,31 +203,27 @@ def basic(url, usuario, lista, limite, seco=False, pausa=1):
                 time.sleep(pausa)
             continue
         if estado in {403, 407}:
-            print(f"Control o restricción HTTP {estado}; resultado inconcluyente")
+            print((t('web.basic.http_restriction', 'Control o restricción HTTP {value}; resultado inconcluyente', value=estado)))
             return 3
         if estado == 429:
-            print(f"Bloqueado por límite de peticiones (429) tras {hechos} intentos; "
-                  "resultado inconcluyente")
+            print((t('web.basic.rate_limit', 'Bloqueado por límite de peticiones (429) tras {value} intentos; resultado inconcluyente', value=hechos)))
             return 3
         if 500 <= estado <= 599:
-            print(f"Error del servidor ({estado}) en el intento {hechos}; resultado inconcluyente")
+            print((t('web.basic.server_error', 'Error del servidor ({value}) en el intento {detail}; resultado inconcluyente', value=estado, detail=hechos)))
             return 3
         if 300 <= estado <= 399:
-            print(f"Redirección ({estado}) tras {hechos} intentos: posible acceso pero "
-                  "requiere confirmación manual; no se declara éxito")
+            print((t('web.basic.redirect', 'Redirección ({value}) tras {detail} intentos: posible acceso pero requiere confirmación manual; no se declara éxito', value=estado, detail=hechos)))
             return 3
         if 200 <= estado <= 299:
             if os.environ.get("AUDITOR_MOSTRAR_SECRETOS") == "1":
-                print(f"Acceso HTTP Basic confirmado tras {hechos} intentos; "
-                      f"contraseña: {candidato}")
+                print((t('web.basic.password_success', 'Acceso HTTP Basic confirmado tras {attempts} intentos; contraseña:', attempts=hechos) + " " + candidato))
             else:
-                print(f"Acceso HTTP Basic confirmado tras {hechos} intentos; "
-                      "candidato oculto (--mostrar-secretos para verla)")
+                print((t('web.basic.hidden_candidate', 'Acceso HTTP Basic confirmado tras {value} intentos; candidato oculto (--mostrar-secretos para verla)', value=hechos)))
             return 0
-        print(f"Estado inesperado {estado} tras {hechos} intentos; resultado inconcluyente")
+        print((t('web.basic.unexpected_status', 'Estado inesperado {value} tras {detail} intentos; resultado inconcluyente', value=estado, detail=hechos)))
         return 3
-    unidad = "intento" if hechos == 1 else "intentos"
-    print(f"Sin acceso en {hechos} {unidad}; no demuestra que la contraseña sea fuerte")
+    unidad = (t('web.basic.attempt_singular', 'intento')) if hechos == 1 else (t('web.basic.attempt_plural', 'intentos'))
+    print((t('web.basic.no_access', 'Sin acceso en {value} {detail}; no demuestra que la contraseña sea fuerte', value=hechos, detail=unidad)))
     return 1
 
 
@@ -242,6 +236,20 @@ SENSIBLE = (("tarjeta de crédito", r"\b(?:\d{4}[- ]){3}\d{4}\b"),
             ("private key", r"-----BEGIN (?:RSA |EC )?PRIVATE KEY-----"))
 
 
+
+def _finding_label(label):
+    if label == "HALLAZGO":
+        return t('web.owasp.finding_label', 'HALLAZGO')
+    return label
+
+
+def _sensitive_label(label):
+    if label == 'tarjeta de crédito':
+        return t('web.sensitive.credit_card', 'tarjeta de crédito')
+    if label == 'clave AWS':
+        return t('web.sensitive.aws_key', 'clave AWS')
+    return label
+
 def owasp(url, parametro=None, xml_url=None, seco=False):
     """Barrido OWASP rápido y acotado (~20 peticiones): cabeceras de
     seguridad, cookies, listados y ficheros expuestos, XSS reflejado,
@@ -250,13 +258,9 @@ def owasp(url, parametro=None, xml_url=None, seco=False):
     sin falsas garantías: cada hallazgo es una pista a confirmar."""
     partes = urlsplit(url)
     if partes.scheme not in {"http", "https"} or not partes.hostname:
-        raise ValueError("--url debe ser http(s)://host[/ruta]")
+        raise ValueError((t('web.owasp.invalid_url', '--url debe ser http(s)://host[/ruta]')))
     if seco:
-        print(f"Plan: barrido OWASP de ~20 GET/POST acotados contra "
-              f"{url}: cabeceras, "
-              "cookies, .git/.env/robots, listado de directorios, XSS "
-              "reflejado, SQLi por error, open redirect, CRLF, TRACE, "
-              "datos sensibles" + (" y XXE en --xml-url" if xml_url else ""))
+        print(('Plan: ' + t('web.owasp.plan', 'barrido OWASP de ~20 GET/POST acotados contra {value}: cabeceras, cookies, .git/.env/robots, listado de directorios, XSS reflejado, SQLi por error, open redirect, CRLF, TRACE, datos sensibles', value=url)) + ((' ' + t('web.owasp.xxe_suffix', 'y XXE en --xml-url')) if xml_url else ""))
         return 0
     opener = build_opener(SinRedireccion, HTTPCookieProcessor())
     hallazgos = 0
@@ -265,70 +269,67 @@ def owasp(url, parametro=None, xml_url=None, seco=False):
         nonlocal hallazgos
         if grado == "HALLAZGO":
             hallazgos += 1
-        print(f"{grado}: {texto}")
+        print(f"{_finding_label(grado)}: {texto}")
 
     estado, cab, cuerpo = consultar(opener, url)
     base = f"{partes.scheme}://{partes.netloc}"
     cuerpo_txt = cuerpo.decode("utf-8", "replace")
-    avisa("info", f"GET {url} -> {estado} "
-          f"(server: {cab.get('Server', 'oculto')})")
+    avisa("info", (t('web.owasp.fingerprint', 'GET {value} -> {detail} (server: {extra})', value=url, detail=estado, extra=cab.get('Server', 'oculto'))))
     if "Index of /" in cuerpo_txt[:400]:
-        avisa("HALLAZGO", "listado de directorios activo en la portada")
+        avisa("HALLAZGO", (t('web.owasp.directory_listing', 'listado de directorios activo en la portada')))
     cab_low = {k.lower(): v for k, v in cab.items()}
     if partes.scheme == "https":
         if "strict-transport-security" not in cab_low:
-            avisa("HALLAZGO", "HTTPS sin HSTS (Strict-Transport-Security)")
+            avisa("HALLAZGO", (t('web.owasp.missing_hsts', 'HTTPS sin HSTS (Strict-Transport-Security)')))
     if not any(x in cab_low for x in ("x-frame-options", "content-security-policy")):
-        avisa("HALLAZGO", "sin X-Frame-Options ni CSP: clickjacking posible")
+        avisa("HALLAZGO", (t('web.owasp.clickjacking', 'sin X-Frame-Options ni CSP: clickjacking posible')))
     if "x-content-type-options" not in cab_low:
-        avisa("info", "sin X-Content-Type-Options: sniffing MIME posible")
+        avisa("info", (t('web.owasp.mime_sniffing', 'sin X-Content-Type-Options: sniffing MIME posible')))
     for cookie in cab.get_all("Set-Cookie") or []:
         faltan = [f for f, ok in (("HttpOnly", "httponly" in cookie.lower()),
                                   ("Secure", "secure" in cookie.lower()),
                                   ("SameSite", "samesite" in cookie.lower()))
                   if not ok]
         if faltan and "=" in cookie and cookie.split("=")[1].strip(";"):
-            avisa("HALLAZGO", f"cookie '{cookie.split('=')[0]}' sin "
-                  f"{', '.join(faltan)}")
+            avisa("HALLAZGO", (t('web.owasp.cookie_flags', "cookie '{value}' sin {detail}", value=cookie.split('=')[0], detail=', '.join(faltan))))
     for ruta_prueba, firma in (("/.git/config", "[core]"),
                                ("/.env", "="),
                                ("/composer.json", '"require"')):
         e2, _, c2 = consultar(opener, base + ruta_prueba)
         if e2 == 200 and firma in c2.decode("utf-8", "replace"):
-            avisa("HALLAZGO", f"{ruta_prueba} accesible (revisa qué fuga)")
+            avisa("HALLAZGO", (t('web.owasp.exposed_path', '{value} accesible (revisa qué fuga)', value=ruta_prueba)))
     e2, _, c2 = consultar(opener, base + "/robots.txt")
     if e2 == 200:
         desallow = [l.split(":", 1)[1].strip()
                     for l in c2.decode("utf-8", "replace").splitlines()
                     if l.lower().startswith("disallow") and ":" in l]
         if desallow:
-            avisa("info", "robots.txt delata rutas: " + ", ".join(desallow[:6]))
+            avisa("info", (t('web.owasp.robots_disclosure', 'robots.txt delata rutas:') + ' ') + ", ".join(desallow[:6]))
     marcador = "kitxss9f3"
     for nombre in ([parametro] if parametro else ("id", "q", "page")):
         prueba = f"{url}{'&' if '?' in url else '?'}{nombre}={marcador}%3C%71%3E"
         e2, _, c2 = consultar(opener, prueba)
         texto = c2.decode("utf-8", "replace")
         if marcador + "<q>" in texto:
-            avisa("HALLAZGO", f"XSS reflejado SIN escapar en ?{nombre} "
-                  f"(marcador con <q> literal)")
+            avisa("HALLAZGO", (t('web.owasp.reflected_xss', 'XSS reflejado SIN escapar en ?{value} (marcador con <q> literal)', value=_sensitive_label(nombre))))
             break
         if marcador in texto:
-            avisa("info", f"?{nombre} refleja pero escapa el HTML")
+            avisa("info", (t('web.owasp.escaped_reflection', '?{value} refleja pero escapa el HTML', value=_sensitive_label(nombre))))
     e2, _, c2 = consultar(opener, f"{url}{'&' if '?' in url else '?'}"
                           f"{'id' if '?' not in url else parametro or 'id'}=1%27")
     texto = c2.decode("utf-8", "replace").lower()
     for firma in FIRMAS_SQL:
         if firma in texto:
-            avisa("HALLAZGO", f"SQLi probable: el apóstrofo disparó «{firma}»")
+            avisa("HALLAZGO", (t('web.owasp.sqli_indicator', 'SQLi probable: el apóstrofo disparó «{value}»', value=firma)))
             break
     e2, loc, _ = consultar(opener, f"{url}{'&' if '?' in url else '?'}"
                            f"next={base.replace('http', 'http', 1)}"
                            ".kit-redirect.test%2f%2f@evil.example")
     if e2 in (301, 302, 303, 307, 308) and "evil.example" in (loc.get("Location") or ""):
-        avisa("HALLAZGO", "open redirect: el parámetro next= saca del dominio")
+        avisa("HALLAZGO", (t('web.owasp.open_redirect', 'open redirect: el parámetro next= saca del dominio')))
     e2, cab3, _ = consultar(opener, base + "/kit%0d%0aKitCRLF-marker")
     if any("KitCRLF-marker" in str(v) for v in cab3.values()):
-        avisa("HALLAZGO", "inyección CRLF en cabeceras (ruta reflejada)")
+        avisa("HALLAZGO", (t('web.owasp.crlf_injection', 'inyección CRLF en cabeceras (ruta reflejada)')))
     peticion = Request(base, data=b"", method="TRACE")
     try:
         e2, _, c2 = opener.open(peticion, timeout=15).status, None, None
@@ -337,11 +338,11 @@ def owasp(url, parametro=None, xml_url=None, seco=False):
     except URLError:
         e2 = 0
     if e2 == 200:
-        avisa("HALLAZGO", "método TRACE habilitado (XST / robo de cookies)")
+        avisa("HALLAZGO", (t('web.owasp.trace_enabled', 'método TRACE habilitado (XST / robo de cookies)')))
     for nombre, patron in SENSIBLE:
         import re as _re
         if _re.search(patron, cuerpo_txt):
-            avisa("HALLAZGO", f"portada con posible {nombre} en claro")
+            avisa("HALLAZGO", (t('web.owasp.sensitive_data', 'portada con posible {value} en claro', value=_sensitive_label(nombre))))
     if xml_url:
         xxe = ('<?xml version="1.0"?><!DOCTYPE k [<!ENTITY xxe SYSTEM '
                '"file:///etc/passwd">]><k>&xxe;</k>').encode()
@@ -353,14 +354,13 @@ def owasp(url, parametro=None, xml_url=None, seco=False):
         except HTTPError as exc:
             texto = exc.read(65536).decode("utf-8", "replace")
         if "root:x:" in texto:
-            avisa("HALLAZGO", f"XXE en {xml_url}: /etc/passwd reflejado")
-    print(f"total: {hallazgos} hallazgos (cada uno es pista, no sentencia; "
-          "confírmalos a mano)")
+            avisa("HALLAZGO", (t('web.owasp.xxe_detected', 'XXE en {value}: /etc/passwd reflejado', value=xml_url)))
+    print((t('web.owasp.summary', 'total: {value} hallazgos (cada uno es pista, no sentencia; confírmalos a mano)', value=hallazgos)))
     return 0 if hallazgos else 1
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=t('web.main.description', 'Pruebas web acotadas para cuentas y formularios autorizados.'))
     sub = parser.add_subparsers(dest="accion", required=True)
     wp = sub.add_parser("web-login")
     wp.add_argument("--url", required=True)
@@ -377,9 +377,8 @@ def main():
     sql.add_argument("--dry-run", action="store_true")
     ow = sub.add_parser("web-owasp")
     ow.add_argument("--url", required=True)
-    ow.add_argument("--param", help="parámetro a sondear para XSS/SQLi "
-                                    "(por defecto id, q, page)")
-    ow.add_argument("--xml-url", help="endpoint XML para la prueba XXE")
+    ow.add_argument("--param", help=(t('web.main.parameter_help', 'parámetro a sondear para XSS/SQLi (por defecto id, q, page)')))
+    ow.add_argument("--xml-url", help=(t('web.main.xml_help', 'endpoint XML para la prueba XXE')))
     ow.add_argument("--dry-run", action="store_true")
     bas = sub.add_parser("web-basic")
     bas.add_argument("--url", required=True)

@@ -2,6 +2,7 @@
 """Búsqueda de credenciales expuestas en ficheros: claves privadas, tokens,
 parámetros password=, URLs con usuario:contraseña. Salida enmascarada."""
 
+from i18n import t
 import argparse
 import os
 from pathlib import Path
@@ -48,17 +49,17 @@ def iterar_ficheros(raiz):
             for nombre in sorted(archivos):
                 yield Path(carpeta) / nombre
     else:
-        raise ValueError("la ruta debe ser un fichero regular o un directorio")
+        raise ValueError((t('credenciales.iterar_ficheros.invalid_path', 'la ruta debe ser un fichero regular o un directorio')))
 
 
 def escanear_arbol(ruta, maximo=MAX_CANDIDATOS):
     if not 1 <= maximo <= 50000:
-        raise ValueError("--maximo debe estar entre 1 y 50000")
+        raise ValueError((t('credenciales.escanear_arbol.invalid_limit', '--maximo debe estar entre 1 y 50000')))
     raiz = Path(ruta)
     if raiz.is_symlink():
-        raise ValueError("la ruta del escaneo no puede ser un enlace simbólico")
+        raise ValueError((t('credenciales.escanear_arbol.symlink_path', 'la ruta del escaneo no puede ser un enlace simbólico')))
     if not raiz.exists():
-        raise ValueError("la ruta no existe")
+        raise ValueError((t('credenciales.escanear_arbol.missing_path', 'la ruta no existe')))
     hallazgos = []
     candidatos = []
     for fichero in iterar_ficheros(raiz):
@@ -96,24 +97,22 @@ def escanear_arbol(ruta, maximo=MAX_CANDIDATOS):
 
 def cred_scan(ruta, generar=None, maximo=MAX_CANDIDATOS, seco=False):
     if seco:
-        print(f"Plan: escaneo de credenciales en {ruta} (máx {maximo} hallazgos, "
-              f"ficheros de texto de hasta {MAX_BYTES // (1024*1024)} MB); salida enmascarada")
+        print(('Plan: ' + t('credenciales.cred_scan.plan', 'escaneo de credenciales en {value} (máx {detail} hallazgos, ficheros de texto de hasta {extra} MB); salida enmascarada', value=ruta, detail=maximo, extra=MAX_BYTES // (1024*1024))))
         return 0
     hallazgos, candidatos = escanear_arbol(ruta, maximo)
     if not hallazgos:
-        print("Sin hallazgos; el escaneo no demuestra ausencia de credenciales")
+        print((t('credenciales.cred_scan.no_findings', 'Sin hallazgos; el escaneo no demuestra ausencia de credenciales')))
         return 1
     for fichero, numero, nombre, valor in hallazgos:
         # Los nombres y valores pueden contener controles de terminal.
         fichero_seguro = ascii(fichero)[1:-1] if not fichero.isprintable() else fichero
         valor_seguro = ascii(valor)[1:-1] if not valor.isprintable() else valor
         print(f"{fichero_seguro}:{numero} {nombre} {valor_seguro}")
-    print(f"Total: {len(hallazgos)} hallazgos (valores enmascarados; el original sólo "
-          "queda en la lista generada si la pides)")
+    print((t('credenciales.cred_scan.summary', 'Total: {value} hallazgos (valores enmascarados; el original sólo queda en la lista generada si la pides)', value=len(hallazgos))))
     if generar:
         destino = Path(generar)
         if destino.is_symlink():
-            raise ValueError(f"el destino {destino} es un enlace simbólico; se rechaza por seguridad")
+            raise ValueError((t('credenciales.cred_scan.symlink_destination', 'el destino {value} es un enlace simbólico; se rechaza por seguridad', value=destino)))
         # temporal exclusivo 0600 en el mismo directorio: sin predicción de nombre,
         # sin seguir enlaces, y la lista final nunca queda legible por grupo/otros.
         fd, nombre_temporal = tempfile.mkstemp(dir=str(destino.parent or Path(".")),
@@ -126,22 +125,22 @@ def cred_scan(ruta, generar=None, maximo=MAX_CANDIDATOS, seco=False):
         except BaseException:
             Path(nombre_temporal).unlink(missing_ok=True)
             raise
-        print(f"Lista de candidatos para otras auditorías: {destino} ({len(candidatos)} líneas, permisos 0600)")
+        print((t('credenciales.cred_scan.candidate_list', 'Lista de candidatos para otras auditorías: {value} ({detail} líneas, permisos 0600)', value=destino, detail=len(candidatos))))
     return 0
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=t('credenciales.main.description', 'Búsqueda de credenciales expuestas en ficheros: claves privadas, tokens,{newline}parámetros password=, URLs con usuario:contraseña. Salida enmascarada.', newline='\n'))
     sub = parser.add_subparsers(dest="accion", required=True)
     cs = sub.add_parser("cred-scan")
     cs.add_argument("ruta")
-    cs.add_argument("--generar", help="escribe aquí las contraseñas candidatas encontradas")
+    cs.add_argument("--generar", help=(t('credenciales.main.candidate_help', 'escribe aquí las contraseñas candidatas encontradas')))
     cs.add_argument("--maximo", type=int, default=MAX_CANDIDATOS)
     cs.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     try:
         if not 1 <= args.maximo <= 50000:
-            raise ValueError("--maximo debe estar entre 1 y 50000")
+            raise ValueError((t('credenciales.main.invalid_limit', '--maximo debe estar entre 1 y 50000')))
         return cred_scan(args.ruta, args.generar, args.maximo, args.dry_run)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
