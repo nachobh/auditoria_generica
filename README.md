@@ -1,5 +1,7 @@
 # kit-auditoria-claves
 
+[Español](README.md) · [English](README_en.md)
+
 Licencia Apache-2.0 (ver `LICENSE` y `NOTICE`) · `auditor_generico.sh --version` ·
 registro de cambios en [CHANGELOG.md](CHANGELOG.md)
 
@@ -1443,6 +1445,34 @@ printf 'solo_demo_ficticio_03!\n' > /tmp/demo-lista.txt
 ./auditor_generico.sh --yes --nivel 1 --wl /tmp/demo-lista.txt /tmp/prueba.zip
 # esperado: candidato oculto y verificación=ok en resultado.txt
 ```
+
+## Idiomas (español e inglés)
+
+Todo el texto propio del kit (menús, diálogos, avisos, planes y resultados de
+`auditor_generico.sh`, los `extras_*.py` y los guiones auxiliares) está
+traducido al inglés. El español es el idioma por defecto y el respaldo duro:
+si falta Python o el catálogo, la herramienta sigue hablando español.
+
+- **Elegir idioma**: `--idioma en` (o `es`) en la línea de órdenes,
+  `AUDITOR_IDIOMA=en` como variable de entorno, o la preferencia guardada en
+  `~/.config/kit-auditoria-claves/idioma`. Precedencia: `--idioma` >
+  `AUDITOR_IDIOMA` > preferencia > español. La primera vez que entras en el
+  menú interactivo (con pantalla o teclado) la herramienta pregunta
+  `Idioma / Language` y guarda tu elección; con stdin pipeado o en CLI no
+  pregunta nunca. `--idioma preguntar` fuerza la pregunta.
+- **Catálogos**: `i18n/es.json` e `i18n/en.json`, un JSON plano de
+  `clave → texto` por idioma. Las claves son semánticas
+  (`menu.wifi.title`, `cli.dni.check_plan`) y los huecos viajan como campos
+  `{entre_llaves}` que la herramienta rellena.
+- **Colaborar con traducciones**: localiza la clave en `i18n/es.json` (ahí
+  vive el texto canónico), respeta los campos `{como_este}`, añade la entrada
+  gemela en `i18n/en.json` con la traducción, y verifica con
+  `python3 i18n.py --comprobar` (paridad de claves y campos) y
+  `python3 -m unittest test_i18n`. Cada texto nuevo debe entrar en los dos
+  ficheros en el mismo commit.
+- **Qué NO se traduce**: los marcadores de máquina (`ARTEFACTO=`, `MONITOR=`,
+  el prefijo `Plan: `), las cabeceras de ficheros, las salidas de herramientas
+  de terceros y los secretos.
 
 ## Créditos
 

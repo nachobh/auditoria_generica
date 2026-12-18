@@ -3,6 +3,29 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.43.0] - 2026-12-18
+### Añadido
+- **Multi-idioma español/inglés** de todo el texto propio (menús, diálogos
+  GUI, CLI, avisos, planes y resultados del auditor, los 15 `extras_*.py` y
+  los guiones auxiliares). Catálogos JSON planos en `i18n/es.json` e
+  `i18n/en.json` (1576 claves en paridad, vigilada por `i18n.py
+  --comprobar`), pensados para colaboración externa.
+- Selección de idioma con precedencia `--idioma es|en|preguntar` >
+  `AUDITOR_IDIOMA` > preferencia (`~/.config/kit-auditoria-claves/idioma`) >
+  español. La primera entrada al menú interactivo pregunta
+  «Idioma / Language» y guarda la elección (consola y las cuatro GUI); con
+  stdin pipeado o en CLI nunca interfiere.
+- Español como respaldo duro: cada texto lleva su literal español en el
+  código; sin Python o con catálogo roto la herramienta sigue en español.
+- `i18n.sh`: cargador compartido (`t`/`tr_` sin subshell, una sola pasada de
+  Python por arranque) para los guiones auxiliares.
+- `README_en.md`: traducción completa del README con conmutador de idioma
+  enlazado desde ambos ficheros; sección «Idiomas / Languages» con el flujo
+  para colaborar con traducciones.
+- `test_i18n.py` ampliado (27 tests: paridad de catálogos, literales de
+  respaldo idénticos en bash y Python, selector, precedencia, catálogo roto,
+  dump NUL). Suite total: 226/226.
+
 ## [1.42.2] - 2026-12-18
 ### Arreglado
 - `select_network` respondía FAIL tras añadir la red: el `reconfigure`
