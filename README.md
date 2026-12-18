@@ -40,6 +40,7 @@ kit-auditoria-claves/
 ├── osint_url.sh                 URL infrastructure analysis (phishing)
 ├── third_party/broadcom-wps/    WPSplinter fingerprinter (Quentin Kaiser, MIT)
 ├── extras_wifi.py               bounded WPS PIN, PMKID, deauth injection and WPS scan
+├── extras_multi.py              multi-attack: capture + deauth from another interface or over SSH
 ├── extras_mitm.py               bounded ARP poisoning with bettercap (own network)
 ├── extras_archivos.py           ZipCrypto and PDF permissions
 ├── extras_web.py                bounded WordPress login, HTTP Basic and boolean SQLi
@@ -52,6 +53,7 @@ kit-auditoria-claves/
 ├── test_wifi_capture.py         tests with fictitious networks and hashes
 ├── test_wps_capture.py          WPS observation tests
 ├── test_extras.py               extra-mode tests without a radio
+├── test_wifi_multi.py           multi-attack tests with capture/converter stubs
 ├── test_extras_web.py           local web lab tests
 ├── test_regresiones.py          guards the fixes of past regressions
 ├── test_kit.py                  tests without real credentials
@@ -524,6 +526,7 @@ passwords as test targets. `--dry-run` validates the plan without connecting.
 | `wifi-wps-pin` | passive `wash` and up to 50 Reaver attempts | detects lockout or WPS registration; a few inconclusive attempts do not prove security |
 | `wifi-pmkid` | targeted `hcxdumptool` capture and PMKID filtering | only some APs provide PMKID; later analysis uses `22000` |
 | `wifi-deauth` | `aireplay-ng -0` targeting a BSSID and optional client | disconnects clients to force a 4-way handshake; interrupts service for seconds |
+| `wifi-multi` | `airodump-ng` capture on one interface while a second local interface or a remote host over SSH fires the deauths | multi-attack: the capture never changes mode or channel; the handshake is converted to `22000` automatically |
 | `wifi-wps-scan` | passive `wash -a -j` for 10–1200 s | lists WPS APs, advertised lockout and manufacturer/model via WPS or MAC; sends no packets |
 | `wifi-monitor` | `airmon-ng`, or `ip`/`iw` if unavailable, on your own interface | enables/disables monitor mode; `--listar` lists interfaces and the default-route interface, which cannot be enabled without `--forzar`; disabling revives NetworkManager and reconnects, checking the final mode and returning 3 rather than success if still monitor; `--interfaz retrasar` (menu: `retrasar`) enables monitor mode only during the test, then restores/reconnects in a detached cycle surviving SSH loss |
 | `wifi-escanear` | `airodump-ng` for 5–1200 s, numbered by signal strength | leaves monitor mode enabled and remembers ESSID/BSSID/channel for every menu prompt |

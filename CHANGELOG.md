@@ -3,6 +3,22 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.44.0] - 2026-12-18
+### Añadido
+- Modo `wifi-multi` (alias `--modo multi`; menú WiFi → Ataque WPA →
+  Multi-ataque): captura WPA con `airodump-ng` en una interfaz monitor
+  mientras OTRO plano lanza las desautenticaciones: una segunda interfaz
+  local (`--inyector`) o un equipo remoto con el auditor instalado por SSH
+  (`--remoto usuario@host`, `--remoto-ruta`, `--remoto-interfaz`; contraseña
+  solo por `SSHPASS`, nunca en pantalla ni en argv). Tandas acotadas
+  (`--rafaga`/`--golpes`, `--intervalo`) con sondeo del pcap cada segundo:
+  al aparecer el EAPOL se convierte a `22000` y termina; sin handshake,
+  salida 3 (inconcluyente) con aviso de clientes asociados. `ARTEFACTO=` se
+  imprime al arrancar y Ctrl-C conserva la captura parcial.
+- `extras_multi.py` y `test_wifi_multi.py` (8 pruebas con stubs de
+  airodump-ng/hcxpcapngtool/iw); el menú guiado añade la ronda 53 y los
+  catálogos es/en suman 32 claves (1618).
+
 ## [1.43.0] - 2026-12-18
 ### Arreglado (revisión final)
 - Completadas etiquetas OSINT, servidor HTTP oculto y severidades PHP en inglés;

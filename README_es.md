@@ -42,6 +42,7 @@ kit-auditoria-claves/
 ├── osint_url.sh                 análisis de infraestructura de una URL (phishing)
 ├── third_party/broadcom-wps/    fingerprinter WPSplinter (Quentin Kaiser, MIT)
 ├── extras_wifi.py               WPS PIN, PMKID, inyección deauth y escaneo WPS acotados
+├── extras_multi.py              multi-ataque: captura + deauth desde otra interfaz o por SSH
 ├── extras_mitm.py               envenenamiento ARP acotado con bettercap (red propia)
 ├── extras_archivos.py           ZipCrypto y permisos PDF
 ├── extras_web.py                login WordPress, HTTP Basic y SQLi booleana acotados
@@ -54,6 +55,7 @@ kit-auditoria-claves/
 ├── test_wifi_capture.py         pruebas con redes y hashes ficticios
 ├── test_wps_capture.py          pruebas de la observación WPS
 ├── test_extras.py               pruebas de modos extra sin radio
+├── test_wifi_multi.py           pruebas del multi-ataque con stubs de captura/convertidor
 ├── test_extras_web.py           pruebas del laboratorio web local
 ├── test_regresiones.py          guarda los arreglos de regresiones pasadas
 ├── test_kit.py                  pruebas sin credenciales reales
@@ -565,6 +567,7 @@ BSSID ni contraseñas reales. `--dry-run` valida el plan sin conectarse al objet
 | `wifi-wps-pin` | `wash` pasivo y hasta 50 intentos con Reaver | Detecta bloqueo o registro WPS; pocos intentos inconclusos no prueban seguridad |
 | `wifi-pmkid` | captura dirigida con `hcxdumptool` y filtro PMKID | sólo algunos AP entregan PMKID; el análisis posterior usa formato `22000` |
 | `wifi-deauth` | `aireplay-ng -0` dirigido al BSSID (y cliente opcional) | desconecta a los clientes para forzar el 4-way handshake; interrumpe el servicio unos segundos |
+| `wifi-multi` | captura con `airodump-ng` en una interfaz mientras otra interfaz local o un equipo remoto por SSH lanzan los deauth | multi-ataque: la captura no cambia de modo ni de canal; el handshake se convierte solo a `22000` |
 | `wifi-wps-scan` | `wash -a -j` pasivo 10–1200 s | lista APs con WPS, si anuncian bloqueo y fabricante/modelo (vía WPS o MAC); pasivo, no envía paquetes |
 | `wifi-monitor` | `airmon-ng` (o `ip`/`iw` si no está) sobre una interfaz propia | activa/desactiva modo monitor; `--listar` muestra interfaces y cuál es la de la ruta por defecto; niega activar sobre ésta salvo `--forzar`; al desactivar resucita NetworkManager y reconecta (verifica el modo final: si sigue en monitor sale 3, no afirma éxito); en los modos WiFi de monitor, `--interfaz retrasar` (menú: `retrasar`) activa el monitor solo durante la prueba y restaura + reconecta al terminar, en ciclo desasado que sobrevive a la caída del SSH |
 | `wifi-escanear` | `airodump-ng` 5–1200 s y lista numerada por señal | deja el modo monitor activo y el objetivo (ESSID/BSSID/canal) en memoria; el menú lo reutiliza en todos los prompts |

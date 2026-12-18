@@ -21,7 +21,7 @@ AUDITOR = Path(__file__).with_name("auditor_generico.sh")
 MENU = {1: (1, 1), 2: (1, 2), 4: (1, 3), 5: (1, 4), 8: (1, 5), 9: (1, 6),
         22: (1, 7),
         25: (2, 1, 1), 26: (2, 1, 2), 27: (2, 1, 3),
-        3: (2, 3, 1), 19: (2, 3, 2), 7: (2, 3, 3), 13: (2, 3, 4),
+        3: (2, 3, 1), 19: (2, 3, 2), 7: (2, 3, 3), 13: (2, 3, 4), 53: (2, 3, 5),
         14: (2, 4, 1), 20: (2, 4, 2), 6: (2, 4, 3), 21: (2, 4, 4),
         28: (2, 4, 5), 29: (2, 4, 6), 30: (2, 4, 7),
         31: (2, 5, 1), 32: (2, 5, 2), 33: (2, 5, 3), 39: (2, 5, 4),
@@ -756,7 +756,7 @@ class ExtraTests(unittest.TestCase):
                           proceso.stdout)
 
     def test_menu_guiado_presenta_y_prepara_todos_los_modos_extra(self):
-        for opcion in list(range(6, 25)) + [28, 29, 30] + list(range(31, 40)) + [40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50]:
+        for opcion in list(range(6, 25)) + [28, 29, 30] + list(range(31, 40)) + [40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 53]:
             with self.subTest(opcion=opcion):
                 if opcion in (6, 7):
                     entradas = f"{opcion}\n\n02:11:22:33:44:55\n6\n\n\n"
@@ -832,6 +832,9 @@ class ExtraTests(unittest.TestCase):
                 elif opcion == 52:
                     entradas = (f"{opcion}\n\nRed Ficticia\nsecreta123\n"
                                 f"\nplan\n")
+                elif opcion == 53:
+                    entradas = (f"{opcion}\nwlan0mon\n02:11:22:33:44:55\n6"
+                                f"\n1\nwlan1mon\n8\n120\nplan\n")
                 else:
                     entradas = f"{opcion}\n" + "\n" * 6
                 entradas = entrada_menu(opcion, entradas.split("\n", 1)[1])
