@@ -211,14 +211,21 @@ def wifi_multi(args, seco=False):
                 if v == "--golpes":
                     orden_t[i + 1] = str(tanda)
             try:
-                subprocess.run(orden_t, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL,
-                               timeout=6 * tanda + 60, check=False)
+                res = subprocess.run(orden_t, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL,
+                                     timeout=6 * tanda + 60, check=False)
+                if res.returncode != 0:
+                    # un rc!=0 NO corta la captura: con un inyector diferido
+                    # (retrasar) el SSH cae justo porque la tanda YA va
+                    # desasada; lo que importa es seguir sondeando el pcap
+                    print(t("multi.injector_error",
+                            "el inyector respondió rc={rc}; si usa monitor "
+                            "diferido la tanda sigue su ciclo — seguimos "
+                            "capturando", rc=res.returncode))
             except (OSError, subprocess.SubprocessError):
                 print(t("multi.injector_failed",
                         "fallo enviando la tanda; sigue la captura, "
                         "revisa el plano inyector"))
-                break
             enviados += tanda
             print(t("multi.burst_sent", "tanda {n}/{total} enviada "
                     "(inyector: {inyector})",

@@ -991,6 +991,7 @@
   "multi.same_interface": "captura e inyector deben ser interfaces distintas (para eso es el multi-ataque)",
   "multi.no_clients_warning": "AVISO: 0 clientes asociados visibles en el canal; el deauth no producirá handshake si nadie estaba conectado (conecta un dispositivo y repite)",
   "multi.injector_failed": "fallo enviando la tanda; sigue la captura, revisa el plano inyector",
+  "multi.injector_error": "el inyector respondió rc={rc}; si usa monitor diferido la tanda sigue su ciclo — seguimos capturando",
   "multi.burst_sent": "tanda {n}/{total} enviada (inyector: {inyector})",
   "multi.start": "capturando en {iface} (canal {canal}) mientras {inyector} lanza las desautenticaciones; Ctrl-C termina y conserva lo capturado",
   "multi.handshake_captured": "handshake capturado: {artefacto} (pcap en {pcap}); crack con --tipo wifi",

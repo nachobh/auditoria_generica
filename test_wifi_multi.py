@@ -170,6 +170,28 @@ class Ejecucion(unittest.TestCase):
         self.assertEqual(rc, 3)
         self.assertIn("inconcluyente", buf.getvalue())
 
+    def test_inyector_fallonoes_corta_sondeo(self):
+        import io
+        from contextlib import redirect_stdout
+        _bin(self.bin, "hcxpcapngtool", STUB_HCX_VACIO)
+        argv = ["wifi-multi", "--interfaz", "wlan0mon", "--bssid", B,
+                "--canal", "6", "--inyector", "wlan1mon", "--golpes", "2",
+                "--rafaga", "1", "--intervalo", "1", "--segundos", "10"]
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, dict(AUDITOR_IDIOMA="es",
+                                              **self._entorno())), \
+                mock.patch.object(extras_multi, "_modo_monitor",
+                                  lambda i: "monitor"), \
+                mock.patch.object(extras_multi, "_orden_inyector",
+                                  return_value=(["/usr/bin/false"], None,
+                                                "stub")):
+            with redirect_stdout(buf):
+                rc = extras_multi.main(argv)
+        salida = buf.getvalue()
+        self.assertEqual(rc, 3)
+        self.assertIn("rc=1", salida)
+        self.assertIn("inconcluyente", salida)
+
     def test_sin_herramientas_rc2(self):
         vacio = self.base / "vacio"
         vacio.mkdir()

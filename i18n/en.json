@@ -991,6 +991,7 @@
   "multi.same_interface": "capture and injector must be different interfaces (that is the point of the multi-attack)",
   "multi.no_clients_warning": "WARNING: 0 associated clients visible on the channel; deauths will not yield a handshake if nobody was connected (connect a device and retry)",
   "multi.injector_failed": "burst failed; capture continues, check the injector plane",
+  "multi.injector_error": "the injector answered rc={rc}; if it uses deferred monitor the burst keeps running detached — still capturing",
   "multi.burst_sent": "burst {n}/{total} sent (injector: {inyector})",
   "multi.start": "capturing on {iface} (channel {canal}) while {inyector} fires the deauths; Ctrl-C stops and keeps what was captured",
   "multi.handshake_captured": "handshake captured: {artefacto} (pcap at {pcap}); crack with --tipo wifi",

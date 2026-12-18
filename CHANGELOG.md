@@ -3,6 +3,15 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.44.1] - 2026-12-18
+### Arreglado
+- `wifi-multi` con inyector remoto diferido (`--remoto-interfaz retrasar`):
+  un rc≠0 del plano inyector (p. ej. SSH caído porque la placa acaba de pasar
+  a monitor con la tanda ya desasada) cortaba el sondeo y mataba la captura.
+  Ahora se avisa (`rc={rc}`) y la captura sigue su presupuesto completo; el
+  fallo de ejecución (excepción) tampoco corta ya el sondeo. Test nuevo con
+  inyector que falla (9 pruebas en `test_wifi_multi.py`).
+
 ## [1.44.0] - 2026-12-18
 ### Añadido
 - Modo `wifi-multi` (alias `--modo multi`; menú WiFi → Ataque WPA →
