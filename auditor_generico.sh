@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.44.3"
+VERSION="1.44.4"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -3636,8 +3636,7 @@ guia_extra(){
           parametros+=(--remoto-interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.multi_ssh_iface 'Interfaz WiFi del remoto (monitor en el canal del AP)'; preguntar "$_i18n_text" 'wlan0'; })")
           ruta_remota=$({ local _i18n_text=; t _i18n_text bash.guia_extra.multi_ssh_path 'Ruta del auditor en el remoto (vacío = /root/auditoria_generica/auditor_generico.sh)'; preguntar "$_i18n_text" ''; })
           [ -n "$ruta_remota" ] && parametros+=(--remoto-ruta "$ruta_remota")
-          clave_ssh=$({ local _i18n_text=; t _i18n_text bash.guia_extra.multi_ssh_pass 'Contraseña SSH (vacía = clave pública; viaja por SSHPASS, nunca se muestra)'; preguntar_password "$_i18n_text"; }) || clave_ssh=
-          [ -n "$clave_ssh" ] && export SSHPASS="$clave_ssh";;
+          clave_ssh=$({ local _i18n_text=; t _i18n_text bash.guia_extra.multi_ssh_pass 'Contraseña SSH (vacía = clave pública; viaja por SSHPASS, nunca se muestra)'; preguntar_password "$_i18n_text"; }) || clave_ssh=;;
         *)
           parametros+=(--inyector "$({ local _i18n_text=; t _i18n_text bash.guia_extra.multi_injector_iface 'Interfaz INYECTORA (monitor, distinta de la de captura)'; preguntar_interfaz_mon "$_i18n_text"; })");;
       esac
@@ -3807,7 +3806,13 @@ guia_extra(){
     { local _i18n_text=; t _i18n_text bash.guia_extra.deferred_cycle_running 'ciclo diferido en marcha: cancelo este ataque. Al reconectar: Escaneo → 4) reelegir objetivo del último escaneo, y repite el ataque (verás además la opción 3 del bloque de destino)'; aviso "$_i18n_text"; }
     return 1
   fi
-  despachar_extra --tipo "$tipo" "${parametros[@]}"
+  # La contraseña SSH vive solo en el entorno del despacho wifi-multi:
+  # ni el plan previo ni ningún otro hijo del script la hereda visible.
+  if [ "$tipo" = wifi-multi ] && [ -n "${clave_ssh:-}" ]; then
+    ( export SSHPASS="$clave_ssh"; despachar_extra --tipo "$tipo" "${parametros[@]}" )
+  else
+    despachar_extra --tipo "$tipo" "${parametros[@]}"
+  fi
 }
 
 parsear_nivel(){

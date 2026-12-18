@@ -3,6 +3,14 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.44.4] - 2026-12-18
+### Cambiado (revisión Codex de wifi-multi)
+- La guía ya no exporta `SSHPASS` al shell: la contraseña pedida para el plano
+  inyector remoto vive solo en el entorno del despacho `wifi-multi` (subshell
+  en `despachar_extra`), igual que `extras_ssh.py` la pone solo en el entorno
+  de cada intento. Ni el plan previo ni ningún otro hijo del script hereda el
+  secreto visible por `ps eww`/`/proc/*/environ`.
+
 ## [1.44.3] - 2026-12-18
 ### Arreglado (segunda pasada de la prueba real)
 - **Detección de handshake**: se buscaba el token `WPA;` en el fichero
