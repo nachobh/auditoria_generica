@@ -15,7 +15,7 @@ from extras_wasm import inventario
 from extras_web import ruta_lista
 
 
-BASE = Path(__file__).with_name("ejemplos") / "extras"
+BASE = Path(__file__).with_name("examples") / "extras"
 AUDITOR = Path(__file__).with_name("auditor_generico.sh")
 # navegación del menú anidado: grupo, y para WiFi también bloque y item
 MENU = {1: (1, 1), 2: (1, 2), 4: (1, 3), 5: (1, 4), 8: (1, 5), 9: (1, 6),
@@ -598,7 +598,7 @@ class ExtraTests(unittest.TestCase):
                          "sshpass/ssh no instalados")
     def test_ssh_brute_puerto_cerrado_sin_acceso(self):
         from extras_ssh import ssh_brute
-        lista = Path(__file__).with_name("ejemplos") / "candidatos_web_ficticios.txt"
+        lista = Path(__file__).with_name("examples") / "candidatos_web_ficticios.txt"
         # puerto 1/22 cerrado local: sin acceso, sin cuelgue, código 1 o 3
         self.assertIn(ssh_brute("127.0.0.1:1", "demo", lista, 1), {1, 3})
 
@@ -769,7 +769,7 @@ class ExtraTests(unittest.TestCase):
                 elif opcion == 24:
                     entradas = f"{opcion}\n127.0.0.1\nanonymous\n\n3\nplan\n"
                 elif opcion == 16:
-                    entradas = f"{opcion}\n{Path(__file__).with_name('ejemplos')}\n\nplan\n"
+                    entradas = f"{opcion}\n{Path(__file__).with_name('examples')}\n\nplan\n"
                 elif opcion == 17:
                     entradas = f"{opcion}\nhttp://127.0.0.1:9/wp\ndemo\n\n3\nplan\n"
                 elif opcion == 18:
@@ -970,7 +970,7 @@ class ExtraTests(unittest.TestCase):
 
     def test_ftp_brute_puerto_cerrado_sin_acceso(self):
         from extras_ftp import ftp_brute
-        lista = Path(__file__).with_name("ejemplos") / "candidatos_web_ficticios.txt"
+        lista = Path(__file__).with_name("examples") / "candidatos_web_ficticios.txt"
         resultado = ftp_brute("127.0.0.1:1", "demo", lista, 1)
         self.assertIn(resultado, {1, 3})
 

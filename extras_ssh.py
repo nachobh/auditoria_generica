@@ -103,7 +103,7 @@ def main(argv=None):
     br = sub.add_parser("ssh-brute")
     br.add_argument("--host", required=True)
     br.add_argument("--usuario", required=True)
-    br.add_argument("--wl", default=str(Path(__file__).with_name("ejemplos") /
+    br.add_argument("--wl", default=str(Path(__file__).with_name("examples") /
                                         "candidatos_web_ficticios.txt"))
     br.add_argument("--limite-intentos", type=int, default=3)
     br.add_argument("--dry-run", action="store_true")

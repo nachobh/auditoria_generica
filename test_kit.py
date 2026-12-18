@@ -7,13 +7,13 @@ import unittest
 import hashlib
 
 from demo_controles import resumen
-from ejemplos.crear_casos import casos, crear
+from examples.crear_casos import casos, crear
 from generar_variantes import MAX_SEMILLAS, leer_semillas, variantes
 
 
 SCRIPT = Path(__file__).with_name("auditor_generico.sh")
 DOWNLOADER = Path(__file__).with_name("wordlists") / "descargar_wordlists.sh"
-SEMILLAS = Path(__file__).with_name("ejemplos") / "semillas_ficticias.txt"
+SEMILLAS = Path(__file__).with_name("examples") / "semillas_ficticias.txt"
 
 
 class KitTests(unittest.TestCase):

@@ -20,14 +20,14 @@ Genera los ocho hashes en un directorio temporal nuevo:
 
 ```bash
 DEMO_DIR=$(mktemp -d)
-python3 ejemplos/crear_casos.py --salida "$DEMO_DIR"
+python3 examples/crear_casos.py --salida "$DEMO_DIR"
 ```
 
 Ejemplo con John the Ripper jumbo, sólo contra uno de esos hashes:
 
 ```bash
 ./auditor_generico.sh --tipo hash --motor john --formato raw-md5 \
-  --nivel 2 --ampliar --wl ejemplos/semillas_ficticias.txt \
+  --nivel 2 --ampliar --wl examples/semillas_ficticias.txt \
   --sin-calibrar --yes "$DEMO_DIR/03_anio_simbolo.md5"
 ```
 

@@ -22,52 +22,52 @@ SHA-256 with a unique salt, and PBKDF2-HMAC-SHA256 with 100,000 iterations. If
 It includes a small precomputed table and a local simulator of attempt limits and
 a second factor. Its timings illustrate this machine only.
 For a small audit of several patterns, see
-[the eight fictional cases](ejemplos/README.md).
+[the eight fictional cases](examples/README.md).
 
 ## Structure
 ```text
 kit-auditoria-claves/
-├── auditor_generico.sh          script principal (menú guiado o CLI)
+├── auditor_generico.sh          main script (guided menu or CLI)
 ├── LICENSE                      Apache-2.0
-├── NOTICE                       atribuciones (Apache 4d) y terceros
-├── CHANGELOG.md                 registro de cambios (Keep a Changelog)
-├── demo_controles.py            demo pequeña con datos ficticios
-├── generar_variantes.py         variantes acotadas de semillas autorizadas
-├── run_captura_wifi.sh          captura WiFi dirigida y configurable
-├── run_captura_wifi_wps.sh      observación WPS y captura breve de evidencia
-├── run_reaver_largo.sh          ataque WPS PIN prolongado con reintentos
-├── run_mascara_larga.sh         máscaras largas (10-12) reanudables con hashcat
-├── osint_url.sh                 análisis de infraestructura de una URL (phishing)
-├── third_party/broadcom-wps/    fingerprinter WPSplinter (Quentin Kaiser, MIT)
-├── extras_wifi.py               WPS PIN, PMKID, inyección deauth y escaneo WPS acotados
-├── extras_mitm.py               envenenamiento ARP acotado con bettercap (red propia)
-├── extras_archivos.py           ZipCrypto y permisos PDF
-├── extras_web.py                login WordPress, HTTP Basic y SQLi booleana acotados
-├── extras_ssh.py                intentos SSH acotados con sshpass
-├── extras_ftp.py                intentos FTP acotados con ftplib
-├── extras_credenciales.py       búsqueda de secretos expuestos en ficheros
-├── extras_wasm.py               inventario estático de módulos WASM
-├── wifi_capture_utils.py        selección de AP y filtrado WPA 22000
-├── wps_capture_utils.py         extrae sólo el estado WPS del AP elegido
-├── test_wifi_capture.py         pruebas con redes y hashes ficticios
-├── test_wps_capture.py          pruebas de la observación WPS
-├── test_extras.py               pruebas de modos extra sin radio
-├── test_extras_web.py           pruebas del laboratorio web local
-├── test_regresiones.py          guarda los arreglos de regresiones pasadas
-├── test_kit.py                  pruebas sin credenciales reales
-├── PRESENTACION.md              guion breve para el equipo
-├── README.md                    este archivo
-├── .gitignore                   wordlists descargadas y resultados no se versionan
+├── NOTICE                       attributions (Apache 4d) and third parties
+├── CHANGELOG.md                 change log (Keep a Changelog)
+├── demo_controles.py            small demo with fictitious data
+├── generar_variantes.py         bounded variants of authorized seeds
+├── run_captura_wifi.sh          targeted, configurable WiFi capture
+├── run_captura_wifi_wps.sh      WPS observation and brief evidence capture
+├── run_reaver_largo.sh          prolonged WPS PIN attack with retries
+├── run_mascara_larga.sh         resumable long masks (10-12) with hashcat
+├── osint_url.sh                 URL infrastructure analysis (phishing)
+├── third_party/broadcom-wps/    WPSplinter fingerprinter (Quentin Kaiser, MIT)
+├── extras_wifi.py               bounded WPS PIN, PMKID, deauth injection and WPS scan
+├── extras_mitm.py               bounded ARP poisoning with bettercap (own network)
+├── extras_archivos.py           ZipCrypto and PDF permissions
+├── extras_web.py                bounded WordPress login, HTTP Basic and boolean SQLi
+├── extras_ssh.py                bounded SSH attempts with sshpass
+├── extras_ftp.py                bounded FTP attempts with ftplib
+├── extras_credenciales.py       search for secrets exposed in files
+├── extras_wasm.py               static inventory of WASM modules
+├── wifi_capture_utils.py        AP selection and WPA 22000 filtering
+├── wps_capture_utils.py         extracts only the chosen AP's WPS state
+├── test_wifi_capture.py         tests with fictitious networks and hashes
+├── test_wps_capture.py          WPS observation tests
+├── test_extras.py               extra-mode tests without a radio
+├── test_extras_web.py           local web lab tests
+├── test_regresiones.py          guards the fixes of past regressions
+├── test_kit.py                  tests without real credentials
+├── PRESENTACION.md              brief script for the team
+├── README.md                    this file (English; see README_es.md for Spanish)
+├── .gitignore                   downloaded wordlists and results are not versioned
 ├── wordlists/
-│   ├── manifest.tsv             nombre, líneas, sha256, origen SecLists
-│   ├── descargar_wordlists.sh   trae las listas y verifica sha256
-│   └── (tus listas propias: .gitignore las excluye del repo)
-├── ejemplos/                  ocho hashes MD5 y semillas ficticias generables
+│   ├── manifest.tsv             name, lines, sha256, SecLists origin
+│   ├── descargar_wordlists.sh   fetches the lists and verifies sha256
+│   └── (your own lists: .gitignore keeps them out of the repo)
+├── examples/                  eight MD5 hashes and generable fictitious seeds
 └── rainbowcrack/
-    ├── build.sh                 compila la fuente a rainbowcrack/bin/
-    ├── src/                     RainbowCrack 1.2 parcheado (g++ y openssl actuales)
-    ├── disclaimer.txt           términos del autor original (Zhu Shuanglei)
-    └── readme_src.txt           instrucciones de build originales
+    ├── build.sh                 compiles the source into rainbowcrack/bin/
+    ├── src/                     patched RainbowCrack 1.2 (current g++ and openssl)
+    ├── disclaimer.txt           terms of the original author (Zhu Shuanglei)
+    └── readme_src.txt           original build instructions
 ```
 
 ## Requirements
@@ -833,9 +833,9 @@ Bettercap 2.x uses `-iface`/`-silent`, not the 1.x `-I`/`--no-ui`.
 ### SSH, FTP and credentials
 ```bash
 ./auditor_generico.sh --tipo ssh-brute --host 192.168.1.50 --usuario ana \
-  --wl ejemplos/candidatos_web_ficticios.txt --limite-intentos 3 --dry-run
+  --wl examples/candidatos_web_ficticios.txt --limite-intentos 3 --dry-run
 ./auditor_generico.sh --tipo ftp-brute --host 192.168.1.50 --usuario ftp \
-  --wl ejemplos/candidatos_web_ficticios.txt --limite-intentos 3 --dry-run
+  --wl examples/candidatos_web_ficticios.txt --limite-intentos 3 --dry-run
 ./auditor_generico.sh --tipo cred-scan ~/proyecto --generar /tmp/candidatos.txt
 ```
 
@@ -857,15 +857,15 @@ characters are fully hidden; terminal controls are escaped. SSH connection loss
 or authentication limiting returns 3 (inconclusive), even after some attempts.
 
 ### Two file tests
-`python3 ejemplos/crear_extras.py` regenerates a few-hundred-byte ZipCrypto ZIP and
+`python3 examples/crear_extras.py` regenerates a few-hundred-byte ZipCrypto ZIP and
 a restricted PDF of around 1.4 KB. Contents and generation keys are fictional.
 Creating both requires `7z` and `qpdf`; `--salida DIR` creates examples outside the
 repository.
 
 ```bash
-./auditor_generico.sh --tipo zip-conocido ejemplos/extras/zipcrypto_demo.zip \
-  --entrada texto_conocido.txt --plano ejemplos/extras/texto_conocido.txt --max-seg 120
-./auditor_generico.sh --tipo pdf-permisos ejemplos/extras/pdf_restringido_demo.pdf
+./auditor_generico.sh --tipo zip-conocido examples/extras/zipcrypto_demo.zip \
+  --entrada texto_conocido.txt --plano examples/extras/texto_conocido.txt --max-seg 120
+./auditor_generico.sh --tipo pdf-permisos examples/extras/pdf_restringido_demo.pdf
 ```
 
 The first uses [bkcrack](https://github.com/kimci86/bkcrack), showing how legacy ZIP
@@ -875,13 +875,13 @@ see [qpdf documentation](https://github.com/qpdf/qpdf/blob/main/manual/encryptio
 
 ### Three web tests
 To demonstrate without third-party accounts or sites, start the fictional lab in
-one terminal: `python3 ejemplos/web_lab.py`. It listens only on `127.0.0.1:8769`.
+one terminal: `python3 examples/web_lab.py`. It listens only on `127.0.0.1:8769`.
 In another terminal:
 
 ```bash
 ./auditor_generico.sh --tipo web-login \
   --url http://127.0.0.1:8769/wp-login.php --usuario demo \
-  --wl ejemplos/candidatos_web_ficticios.txt --limite-intentos 3
+  --wl examples/candidatos_web_ficticios.txt --limite-intentos 3
 ./auditor_generico.sh --tipo web-sqli \
   --url http://127.0.0.1:8769/buscar-vulnerable --param q \
   --valor libro_ficticio --indicador RESULTADO_FICTICIO
@@ -890,7 +890,7 @@ In another terminal:
   --valor libro_ficticio --indicador RESULTADO_FICTICIO
 ./auditor_generico.sh --tipo web-basic \
   --url https://tu-sitio-autorizado/admin --usuario admin \
-  --wl ejemplos/candidatos_web_ficticios.txt --limite-intentos 3
+  --wl examples/candidatos_web_ficticios.txt --limite-intentos 3
 ```
 
 For your own WordPress, replace URL, user and `--wl` with authorized values. Web
@@ -907,10 +907,10 @@ and [OWASP SQLi guide](https://wstg.owasp.org/latest/4-Web_Application_Security_
 
 ### WASM check
 ```bash
-./auditor_generico.sh --tipo wasm ejemplos/extras/modulo_ficticio.wasm
+./auditor_generico.sh --tipo wasm examples/extras/modulo_ficticio.wasm
 ```
 
-`python3 ejemplos/crear_wasm.py` regenerates the fictional 44-byte module. The
+`python3 examples/crear_wasm.py` regenerates the fictional 44-byte module. The
 check does not execute it: it inventories imported functions and exported memory
 to review host-granted permissions. Isolation and host interaction are explained
 in the [WebAssembly security guide](https://webassembly.org/docs/security/).

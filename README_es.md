@@ -23,7 +23,7 @@ con sal única y PBKDF2-HMAC-SHA256 con 100 000 iteraciones. Si está instalado
 tabla precalculada pequeña y un simulador local de límite de intentos y segundo
 factor. Sus tiempos son ilustrativos de esta máquina.
 Para una auditoría pequeña de varios patrones, consulta
-[los ocho casos ficticios](ejemplos/README.md).
+[los ocho casos ficticios](examples/README.md).
 
 ## Estructura
 
@@ -64,7 +64,7 @@ kit-auditoria-claves/
 │   ├── manifest.tsv             nombre, líneas, sha256, origen SecLists
 │   ├── descargar_wordlists.sh   trae las listas y verifica sha256
 │   └── (tus listas propias: .gitignore las excluye del repo)
-├── ejemplos/                  ocho hashes MD5 y semillas ficticias generables
+├── examples/                  ocho hashes MD5 y semillas ficticias generables
 └── rainbowcrack/
     ├── build.sh                 compila la fuente a rainbowcrack/bin/
     ├── src/                     RainbowCrack 1.2 parcheado (g++ y openssl actuales)
@@ -898,9 +898,9 @@ LSSI. Bettercap 2.x usa `-iface`/`-silent` (no `-I`/`--no-ui` de la 1.x).
 
 ```bash
 ./auditor_generico.sh --tipo ssh-brute --host 192.168.1.50 --usuario ana \
-  --wl ejemplos/candidatos_web_ficticios.txt --limite-intentos 3 --dry-run
+  --wl examples/candidatos_web_ficticios.txt --limite-intentos 3 --dry-run
 ./auditor_generico.sh --tipo ftp-brute --host 192.168.1.50 --usuario ftp \
-  --wl ejemplos/candidatos_web_ficticios.txt --limite-intentos 3 --dry-run
+  --wl examples/candidatos_web_ficticios.txt --limite-intentos 3 --dry-run
 ./auditor_generico.sh --tipo cred-scan ~/proyecto --generar /tmp/candidatos.txt
 ```
 
@@ -926,15 +926,15 @@ En SSH, un corte de conexión o límite de autenticación devuelve código 3
 
 ### Dos pruebas de archivos
 
-`python3 ejemplos/crear_extras.py` regenera un ZIP ZipCrypto de unos cientos de
+`python3 examples/crear_extras.py` regenera un ZIP ZipCrypto de unos cientos de
 bytes y un PDF restringido de unos 1,4 KB. Todos los contenidos y las claves de
 generación son ficticios. Requiere `7z` y `qpdf` para crear ambos; `--salida DIR`
 permite crear otros ejemplos fuera del repositorio.
 
 ```bash
-./auditor_generico.sh --tipo zip-conocido ejemplos/extras/zipcrypto_demo.zip \
-  --entrada texto_conocido.txt --plano ejemplos/extras/texto_conocido.txt --max-seg 120
-./auditor_generico.sh --tipo pdf-permisos ejemplos/extras/pdf_restringido_demo.pdf
+./auditor_generico.sh --tipo zip-conocido examples/extras/zipcrypto_demo.zip \
+  --entrada texto_conocido.txt --plano examples/extras/texto_conocido.txt --max-seg 120
+./auditor_generico.sh --tipo pdf-permisos examples/extras/pdf_restringido_demo.pdf
 ```
 
 El primer caso usa [bkcrack](https://github.com/kimci86/bkcrack) y muestra que
@@ -946,13 +946,13 @@ dependen del lector y no equivalen a una contraseña de apertura; consulta la
 ### Tres pruebas web
 
 Para mostrar ambos casos sin cuentas ni sitios ajenos, arranca el laboratorio
-ficticio en una terminal: `python3 ejemplos/web_lab.py`. Sólo escucha en
+ficticio en una terminal: `python3 examples/web_lab.py`. Sólo escucha en
 `127.0.0.1:8769`. En otra terminal:
 
 ```bash
 ./auditor_generico.sh --tipo web-login \
   --url http://127.0.0.1:8769/wp-login.php --usuario demo \
-  --wl ejemplos/candidatos_web_ficticios.txt --limite-intentos 3
+  --wl examples/candidatos_web_ficticios.txt --limite-intentos 3
 ./auditor_generico.sh --tipo web-sqli \
   --url http://127.0.0.1:8769/buscar-vulnerable --param q \
   --valor libro_ficticio --indicador RESULTADO_FICTICIO
@@ -961,7 +961,7 @@ ficticio en una terminal: `python3 ejemplos/web_lab.py`. Sólo escucha en
   --valor libro_ficticio --indicador RESULTADO_FICTICIO
 ./auditor_generico.sh --tipo web-basic \
   --url https://tu-sitio-autorizado/admin --usuario admin \
-  --wl ejemplos/candidatos_web_ficticios.txt --limite-intentos 3
+  --wl examples/candidatos_web_ficticios.txt --limite-intentos 3
 ```
 
 Para un WordPress propio, sustituye URL, usuario y `--wl` por los autorizados.
@@ -980,10 +980,10 @@ y [OWASP sobre SQLi](https://wstg.owasp.org/latest/4-Web_Application_Security_Te
 ### Chequeo WASM
 
 ```bash
-./auditor_generico.sh --tipo wasm ejemplos/extras/modulo_ficticio.wasm
+./auditor_generico.sh --tipo wasm examples/extras/modulo_ficticio.wasm
 ```
 
-`python3 ejemplos/crear_wasm.py` regenera el módulo ficticio de 44 bytes. El
+`python3 examples/crear_wasm.py` regenera el módulo ficticio de 44 bytes. El
 chequeo no lo ejecuta: enumera funciones importadas y memoria exportada para
 revisar los permisos que el entorno le concede. El aislamiento y la interacción
 con el host se explican en la [guía de seguridad de WebAssembly](https://webassembly.org/docs/security/).

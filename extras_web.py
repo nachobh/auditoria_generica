@@ -366,7 +366,7 @@ def main():
     wp = sub.add_parser("web-login")
     wp.add_argument("--url", required=True)
     wp.add_argument("--usuario", required=True)
-    wp.add_argument("--wl", default=str(Path(__file__).with_name("ejemplos") /
+    wp.add_argument("--wl", default=str(Path(__file__).with_name("examples") /
                                          "candidatos_web_ficticios.txt"))
     wp.add_argument("--limite-intentos", type=int, default=3)
     wp.add_argument("--dry-run", action="store_true")
@@ -384,7 +384,7 @@ def main():
     bas = sub.add_parser("web-basic")
     bas.add_argument("--url", required=True)
     bas.add_argument("--usuario", required=True)
-    bas.add_argument("--wl", default=str(Path(__file__).with_name("ejemplos") /
+    bas.add_argument("--wl", default=str(Path(__file__).with_name("examples") /
                                          "candidatos_web_ficticios.txt"))
     bas.add_argument("--limite-intentos", type=int, default=3)
     bas.add_argument("--dry-run", action="store_true")

@@ -16,7 +16,7 @@ copiar credenciales ni iniciar un servicio de red.
    la contraseña no basta si falta el segundo factor. Muestra además dos de
    tres cuentas ficticias que reutilizan la misma cadena. El simulador no hace
    peticiones de red ni reproduce un servicio de autenticación completo.
-4. **Auditoría reproducible:** genera los [ocho casos ficticios](ejemplos/README.md)
+4. **Auditoría reproducible:** genera los [ocho casos ficticios](examples/README.md)
    y muestra cómo una lista de cuatro semillas, sus variantes y dos máscaras
    encuentran patrones distintos. `python3 -m unittest -v test_kit` comprueba
    el plan y los informes. `ok` significa verificación independiente; `motor`
@@ -33,12 +33,12 @@ real. Revisa cualquier captura antes de compartirla.
 
 ## Demostraciones opcionales
 
-Para ampliar la presentación, `python3 ejemplos/crear_extras.py` regenera
+Para ampliar la presentación, `python3 examples/crear_extras.py` regenera
 un ZIP ZipCrypto y un PDF pequeños con datos ficticios. Los comandos de
 `README.md` muestran la debilidad del cifrado ZIP heredado ante texto conocido
 y la diferencia entre permisos PDF y contraseña de apertura.
 
-`python3 ejemplos/web_lab.py` inicia un laboratorio ficticio en
+`python3 examples/web_lab.py` inicia un laboratorio ficticio en
 `127.0.0.1:8769`. Los modos `web-login` y `web-sqli` comparan un formulario
 vulnerable con otro que parametriza la consulta. Detén el laboratorio con
 Ctrl+C al terminar. Para WiFi, muestra `--dry-run` de `wifi-wps-pin` y

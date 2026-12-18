@@ -5,7 +5,7 @@ from pathlib import Path
 import threading
 import unittest
 
-from ejemplos.web_lab import Laboratorio
+from examples.web_lab import Laboratorio
 from extras_web import basic, login, sqli
 
 
@@ -51,7 +51,7 @@ class WebExtraTests(unittest.TestCase):
 
     def test_login_ficticio_oculta_candidato(self):
         salida = io.StringIO()
-        lista = Path(__file__).with_name("ejemplos") / "candidatos_web_ficticios.txt"
+        lista = Path(__file__).with_name("examples") / "candidatos_web_ficticios.txt"
         with redirect_stdout(salida):
             estado = login(self.base + "/wp-login.php", "demo", lista, 3, pausa=0)
         self.assertEqual(estado, 0)
@@ -74,7 +74,7 @@ class WebExtraTests(unittest.TestCase):
         hilo.start()
         try:
             salida = io.StringIO()
-            lista = Path(__file__).with_name("ejemplos") / "candidatos_web_ficticios.txt"
+            lista = Path(__file__).with_name("examples") / "candidatos_web_ficticios.txt"
             with redirect_stdout(salida):
                 estado = basic(f"http://127.0.0.1:{servidor.server_port}/admin",
                                "demo", lista, 5, pausa=0)
@@ -91,7 +91,7 @@ class WebExtraTests(unittest.TestCase):
         hilo = threading.Thread(target=servidor.serve_forever, daemon=True)
         hilo.start()
         try:
-            lista = Path(__file__).with_name("ejemplos") / "candidatos_web_ficticios.txt"
+            lista = Path(__file__).with_name("examples") / "candidatos_web_ficticios.txt"
             for estado in (302, 403, 429, 500):
                 with self.subTest(estado=estado):
                     servidor.estado_correcto = estado
