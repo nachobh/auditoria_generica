@@ -14,6 +14,7 @@ imprime la hallada). El número de candidato es el orden de generación, para
 que los mensajes sean deterministas pese al paralelismo. Códigos: 0 hallada
 / 1 agotada o tope / 2 error.
 """
+from i18n import t
 import argparse
 import os
 import subprocess
@@ -223,9 +224,9 @@ def main():
     ap.add_argument("--tipo", required=True)
     ap.add_argument("--ruta", required=True)
     ap.add_argument("--max", type=int, default=100000,
-                    help="tope de intentos; 0 = sin límite")
+                    help=(t('cert.loop.attempt_limit', 'tope de intentos; 0 = sin límite')))
     ap.add_argument("--desde", type=int, default=0,
-                    help="desplazamiento de índice global (rango CPU del modo híbrido)")
+                    help=(t('cert.loop.global_offset', 'desplazamiento de índice global (rango CPU del modo híbrido)')))
     ap.add_argument("--par", type=int, default=0)
     args = ap.parse_args()
     par = max(1, args.par or min(32, os.cpu_count() or 8))
@@ -266,8 +267,7 @@ def main():
         if estado["hallada"] is None and estado["error"] is None \
                 and time.monotonic() - estado["visto"] >= prog_sec:
             estado["visto"] = time.monotonic()
-            print(f"  {n} candidatos probados durante "
-                  f"{_hhmmss(time.monotonic() - estado['t0'])}…", file=sys.stderr)
+            print(('  ' + t('cert.loop.progress', '{value} candidatos probados durante {detail}…', value=n, detail=_hhmmss(time.monotonic() - estado['t0']))), file=sys.stderr)
 
     def detenido():
         return (estado["hallada"] is not None or estado["error"] is not None
@@ -277,12 +277,10 @@ def main():
     if args.tipo == "pkcs12":
         sonda = _p12_sonda(args.ruta)
         if sonda == NOMAC:
-            print("[!] El archivo no contiene un código de integridad (MAC) "
-                  "para verificar la contraseña", file=sys.stderr)
+            print(('[!] ' + t('cert.loop.no_mac', 'El archivo no contiene un código de integridad (MAC) para verificar la contraseña')), file=sys.stderr)
             return 2
         if sonda == 2:
-            print("[-] El formato del fichero no es el esperado; compruébalo "
-                  "o cambia de opción", file=sys.stderr)
+            print(('[-] ' + t('cert.loop.invalid_format', 'El formato del fichero no es el esperado; compruébalo o cambia de opción')), file=sys.stderr)
             return 2
     lote_max, ventana = 256, 4 * par
     cola, lote = deque(), []
@@ -332,35 +330,32 @@ def main():
         estado["interrumpido"] = True
 
     if estado["hallada"] is not None:
-        print(f"[+] Contraseña hallada al candidato {estado['idx']}: "
-              f"{estado['hallada']}", file=sys.stderr)
+        etiqueta = t('cert.loop.found', 'Contraseña hallada al candidato {index}',
+                     index=estado['idx'])
+        print(f"[+] {etiqueta}: {estado['hallada']}", file=sys.stderr)
         print(estado["hallada"])
         return 0
     if estado["error"] == "nomac":
-        print("[!] El archivo no contiene un código de integridad (MAC) "
-              "para verificar la contraseña", file=sys.stderr)
+        print(('[!] ' + t('cert.loop.no_mac', 'El archivo no contiene un código de integridad (MAC) para verificar la contraseña')), file=sys.stderr)
         return 2
     if estado["error"] == "formato":
-        print("[-] El formato del fichero no es el esperado; compruébalo "
-              "o cambia de opción", file=sys.stderr)
+        print(('[-] ' + t('cert.loop.invalid_format', 'El formato del fichero no es el esperado; compruébalo o cambia de opción')), file=sys.stderr)
         return 2
     if estado["probados"] == 0:
-        print("[-] La lista de candidatos está vacía", file=sys.stderr)
+        print(('[-] ' + t('cert.loop.empty', 'La lista de candidatos está vacía')), file=sys.stderr)
         return 2
     # sin resultado: dejar el punto de reanudación (el auditor lo convierte
     # en «--ultima-palabra X» para el comando de continuación)
     if estado["ultima"] is not None:
         _resume(lambda f: f.write(f"{estado['ultima']}\n"))
     if estado.get("interrumpido"):
-        print("[!] Búsqueda interrumpida; punto de reanudación guardado",
+        print(('[!] ' + t('cert.loop.interrupted', 'Búsqueda interrumpida; punto de reanudación guardado')),
               file=sys.stderr)
         return 1
     if estado["tope"]:
-        print(f"[!] Límite de {args.max} intentos alcanzado (ajusta con "
-              "AUDITOR_CERT_MAX); sin resultado", file=sys.stderr)
+        print(('[!] ' + t('cert.loop.limit_reached', 'Límite de {value} intentos alcanzado (ajusta con AUDITOR_CERT_MAX); sin resultado', value=args.max)), file=sys.stderr)
         return 1
-    print(f"[!] Ninguna de las {estado['probados']} contraseñas probadas "
-          "coincide", file=sys.stderr)
+    print(('[!] ' + t('cert.loop.no_match', 'Ninguna de las {value} contraseñas probadas coincide', value=estado['probados'])), file=sys.stderr)
     return 1
 
 

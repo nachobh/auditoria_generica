@@ -9,6 +9,7 @@ el mismo OUI base para distintos modelos, así que esto es una pista, no una
 identificación exacta del equipo.
 """
 
+from i18n import t
 import re
 from pathlib import Path
 
@@ -90,17 +91,15 @@ def posible_wpsplinter(vendor):
 def main():
     import sys
     if len(sys.argv) != 2:
-        print("uso: oui_lookup.py AA:BB:CC:DD:EE:FF", file=sys.stderr)
+        print((t('oui.cli.usage', 'uso: oui_lookup.py AA:BB:CC:DD:EE:FF')), file=sys.stderr)
         return 2
     vendor = vendor_de_mac(sys.argv[1])
     if vendor is None:
-        print("fabricante desconocido (OUI no encontrado localmente)")
+        print((t('oui.cli.unknown', 'fabricante desconocido (OUI no encontrado localmente)')))
         return 1
     print(vendor)
     if posible_wpsplinter(vendor):
-        print("aviso: este fabricante figura en el listado público de WPSplinter "
-              "(sin CVE, sin confirmación de que este equipo esté afectado); "
-              "si usas WPS, considera desactivarlo y preguntar al operador por firmware")
+        print((t('oui.cli.wpsplinter_warning', 'aviso: este fabricante figura en el listado público de WPSplinter (sin CVE, sin confirmación de que este equipo esté afectado); si usas WPS, considera desactivarlo y preguntar al operador por firmware')))
     return 0
 
 

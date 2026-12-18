@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Extrae sólo el estado WPS del AP elegido de la salida pasiva de wash."""
 
+from i18n import t
 import argparse
 import re
 import sys
@@ -43,7 +44,7 @@ def lista_wps(lineas):
 def estado_wps(lineas, bssid, canal):
     objetivo = bssid.upper()
     if not MAC.fullmatch(objetivo):
-        raise ValueError("BSSID inválido")
+        raise ValueError((t('wifi.capture.invalid_bssid', 'BSSID inválido')))
     encontrado = None
     for linea in lineas:
         campos = linea.split()
@@ -118,12 +119,14 @@ def etiqueta_modelo(fila, vendor_oui=None):
     if texto:
         return texto
     if vendor_oui:
-        return f"{vendor_oui} (estimado por MAC, no es el modelo exacto)"
+        return (t('wps.capture.mac_estimate', '{value} (estimado por MAC, no es el modelo exacto)', value=vendor_oui))
     return ""
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=t(
+        'wps.capture.description',
+        'Extrae sólo el estado WPS del AP elegido de la salida pasiva de wash.'))
     parser.add_argument("--bssid", required=True)
     parser.add_argument("--canal", required=True, type=int)
     args = parser.parse_args()

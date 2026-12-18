@@ -13,13 +13,17 @@
 # el resumen queda también en bench_dni_<fecha>.log junto al script.
 set -u
 
+SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+source "$SCRIPT_DIR/i18n.sh"
+i18n_cargar
+
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUTA=${1:-/home/ignacia/Descargas/MARTINEZ_GOMEZ_GLORIA___48619515E_v2.pfx}
 WL="$KIT/wordlists/dni_mayusculas.txt"
 SALIDA="$KIT/bench_dni_$(date +%Y%m%d_%H%M%S).log"
 
-[ -f "$RUTA" ] || { echo "[-] certificado inexistente: $RUTA" >&2; exit 2; }
-[ -f "$WL" ]   || { echo "[-] falta $WL (regenera los 10^8 DNIs)" >&2; exit 2; }
+[ -f "$RUTA" ] || { { _aux_text= ; t _aux_text bench.check.missing_certificate 'certificado inexistente: {value}' value "$RUTA"; echo '[-] '"$_aux_text"''; } >&2; exit 2; }
+[ -f "$WL" ]   || { { _aux_text= ; t _aux_text bench.check.missing_dictionary 'falta {value} (regenera los 10^8 DNIs)' value "$WL"; echo '[-] '"$_aux_text"''; } >&2; exit 2; }
 
 resumen=()
 ejec(){  # ejec "nombre" comando…  → ejecuta, cronometra y acumula el resumen
@@ -31,24 +35,31 @@ ejec(){  # ejec "nombre" comando…  → ejecuta, cronometra y acumula el resume
   rc=${PIPESTATUS[0]}
   t1=$(date +%s%N)
   dur=$(( (t1 - t0) / 1000000 ))   # milisegundos
-  printf '[%s] rc=%d duración=%.1f s\n' "$nombre" "$rc" "$(echo "$dur" | awk '{print $1/1000}')" | tee -a "$SALIDA"
+  { _aux_text= _aux_field_value= _aux_field_detail= _aux_field_extra=; printf -v _aux_field_value %s "$nombre"; printf -v _aux_field_detail %d "$rc"; printf -v _aux_field_extra %.1f "$(echo "$dur" | awk '{print $1/1000}')"; t _aux_text bench.output.duration '[{value}] rc={detail} duración={extra} s' value "$_aux_field_value" detail "$_aux_field_detail" extra "$_aux_field_extra"; printf '%s%s%s' '' "$_aux_text" '
+'; } | tee -a "$SALIDA"
   resumen+=("$(printf '%-46s %8.1f s  (rc=%d)' "$nombre" "$(echo "$dur" | awk '{print $1/1000}')" "$rc")")
 }
 
-echo "Benchmark DNI sobre: $RUTA" | tee "$SALIDA"
-ejec "1) diccionario dni_mayusculas.txt" \
+{ _aux_text= ; t _aux_text bench.output.heading 'Benchmark DNI sobre: {value}' value "$RUTA"; echo ''"$_aux_text"''; } | tee "$SALIDA"
+t _aux_text bench.engine.dictionary '1) diccionario dni_mayusculas.txt'
+ejec "$_aux_text" \
   "$KIT/auditor_generico.sh" --tipo cert-crack --modo dictionary \
   --ruta "$RUTA" --wl "$WL"
-ejec "2) fuerza bruta CPU (00000000T)" \
+t _aux_text bench.engine.cpu '2) fuerza bruta CPU (00000000T)'
+ejec "$_aux_text" \
   "$KIT/auditor_generico.sh" --tipo cert-crack --modo brute-cpu \
   --ruta "$RUTA" --dni-formato mayus
-ejec "3) fuerza bruta GPU (00000000T)" \
+t _aux_text bench.engine.gpu '3) fuerza bruta GPU (00000000T)'
+ejec "$_aux_text" \
   "$KIT/auditor_generico.sh" --tipo cert-crack --modo brute-gpu \
   --ruta "$RUTA" --dni-formato mayus
-ejec "4) fuerza bruta mixta CPU+GPU (00000000T)" \
+t _aux_text bench.engine.hybrid '4) fuerza bruta mixta CPU+GPU (00000000T)'
+ejec "$_aux_text" \
   "$KIT/auditor_generico.sh" --tipo cert-crack --modo brute-both \
   --ruta "$RUTA" --dni-formato mayus
 
-printf '\n=== RESUMEN ===\n' | tee -a "$SALIDA"
+{ _aux_text=; t _aux_text bench.output.summary RESUMEN; printf '%s%s%s' '
+=== ' "$_aux_text" ' ===
+'; } | tee -a "$SALIDA"
 printf '%s\n' "${resumen[@]}" | tee -a "$SALIDA"
-echo "log completo: $SALIDA"
+{ _aux_text= ; t _aux_text bench.output.log 'log completo: {value}' value "$SALIDA"; echo ''"$_aux_text"''; }

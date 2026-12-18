@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Demostración local con cadenas ficticias; no lee credenciales ni usa red."""
 
+from i18n import t
 import hashlib
 import hmac
 import secrets
@@ -75,7 +76,7 @@ def resumen():
     try:
         from argon2.low_level import Type, hash_secret_raw
     except ImportError:
-        resultado["argon2id"] = "opcional: instala argon2-cffi para medirlo"
+        resultado["argon2id"] = (t('demo.output.argon_optional', 'opcional: instala argon2-cffi para medirlo'))
     else:
         funcion = lambda: hash_secret_raw(dato, sal_a, time_cost=2,
                                           memory_cost=19 * 1024, parallelism=1,
@@ -86,22 +87,22 @@ def resumen():
 
 def main():
     resultado = resumen()
-    print("Demo local: ocho cadenas inventadas; no se imprimen secretos ni hashes.")
-    print(f"Tabla sin sal reutilizable: {resultado['tabla_reutilizable_sin_sal']}")
-    print(f"La misma tabla no resuelve el hash con sal: {resultado['tabla_falla_con_sal']}")
-    print(f"Sal única cambia el verificador: {resultado['sal_unica_cambia_verificador']}")
+    print((t('demo.output.intro', 'Demo local: ocho cadenas inventadas; no se imprimen secretos ni hashes.')))
+    print((t('demo.output.unsalted_table', 'Tabla sin sal reutilizable: {value}', value=resultado['tabla_reutilizable_sin_sal'])))
+    print((t('demo.output.salted_table', 'La misma tabla no resuelve el hash con sal: {value}', value=resultado['tabla_falla_con_sal'])))
+    print((t('demo.output.unique_salt', 'Sal única cambia el verificador: {value}', value=resultado['sal_unica_cambia_verificador'])))
     for clave in ("sha256_us", "sha256_con_sal_us"):
-        print(f"{clave}: {resultado[clave]:.2f} µs por cálculo")
+        print((t('demo.output.microseconds', '{value}: {detail} µs por cálculo', value=clave, detail=f'{resultado[clave]:.2f}')))
     for clave in ("pbkdf2_100000_ms", "argon2id_ms"):
         if clave in resultado:
-            print(f"{clave}: {resultado[clave]:.2f} ms por cálculo")
+            print((t('demo.output.milliseconds', '{value}: {detail} ms por cálculo', value=clave, detail=f'{resultado[clave]:.2f}')))
     if "argon2id" in resultado:
         print(resultado["argon2id"])
-    print(f"Login local bloqueado tras tres fallos: {resultado['login_bloqueado_tras_tres_fallos']}")
-    print(f"Contraseña sin segundo factor da acceso: {resultado['clave_sin_segundo_factor_autentica']}")
-    print(f"Contraseña con segundo factor da acceso: {resultado['clave_con_segundo_factor_autentica']}")
-    print(f"Cuentas ficticias que reutilizan la misma cadena: {resultado['cuentas_ficticias_que_reutilizan']} de 3")
-    print("Tiempos ilustrativos de esta máquina; no son una estimación de resistencia.")
+    print((t('demo.output.lockout', 'Login local bloqueado tras tres fallos: {value}', value=resultado['login_bloqueado_tras_tres_fallos'])))
+    print((t('demo.output.without_factor', 'Contraseña sin segundo factor da acceso: {value}', value=resultado['clave_sin_segundo_factor_autentica'])))
+    print((t('demo.output.with_factor', 'Contraseña con segundo factor da acceso: {value}', value=resultado['clave_con_segundo_factor_autentica'])))
+    print((t('demo.output.reuse', 'Cuentas ficticias que reutilizan la misma cadena: {value} de 3', value=resultado['cuentas_ficticias_que_reutilizan'])))
+    print((t('demo.output.timing_note', 'Tiempos ilustrativos de esta máquina; no son una estimación de resistencia.')))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Selecciona un AP en CSV de airodump-ng y filtra hashes WPA 22000 por AP."""
 
+from i18n import t
 import argparse
 import csv
 import os
@@ -16,7 +17,7 @@ MAC = re.compile(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}\Z")
 def normalizar_mac(valor):
     mac = valor.strip().upper()
     if not MAC.fullmatch(mac):
-        raise ValueError("BSSID inválido")
+        raise ValueError((t('wifi.capture.invalid_bssid', 'BSSID inválido')))
     return mac
 
 
@@ -46,10 +47,10 @@ def seleccionar_ap(csv_path, ssid=None, bssid=None, canal=None):
                 encontrados.append((mac, canal_detectado))
     unicos = list(dict.fromkeys(encontrados))
     if not unicos:
-        raise ValueError("no se encontró el SSID/BSSID en el escaneo")
+        raise ValueError((t('wifi.capture.not_found', 'no se encontró el SSID/BSSID en el escaneo')))
     if len(unicos) != 1:
-        detalle = ", ".join(f"{mac} (canal {canal})" for mac, canal in unicos)
-        raise ValueError(f"objetivo ambiguo; indica --canal o --bssid: {detalle}")
+        detalle = ", ".join((t('wifi.capture.channel', '{value} (canal {detail})', value=mac, detail=canal)) for mac, canal in unicos)
+        raise ValueError((t('wifi.capture.ambiguous', 'objetivo ambiguo; indica --canal o --bssid: {value}', value=detalle)))
     return unicos[0]
 
 
@@ -88,7 +89,9 @@ def filtrar_hashes(origen, destino, bssid, ssid=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=t(
+        'wifi.capture.description',
+        'Selecciona un AP en CSV de airodump-ng y filtra hashes WPA 22000 por AP.'))
     sub = parser.add_subparsers(dest="accion", required=True)
     scan = sub.add_parser("seleccionar")
     scan.add_argument("csv", type=Path)

@@ -248,6 +248,26 @@ class RespaldosLiterales(unittest.TestCase):
         self.assertGreater(llamadas, 0)
 
 
+    def test_literales_python_embebido_coinciden(self):
+        import ast
+        import re
+        es = json.loads((AQUI / "i18n" / "es.json").read_text(encoding="utf-8"))
+        llamadas = 0
+        for ruta in sorted(AQUI.glob("*.sh")):
+            for bloque in re.finditer(r"<<'PY'\n(.*?)^PY$",
+                                       ruta.read_text(encoding="utf-8"), re.M | re.S):
+                for nodo in ast.walk(ast.parse(bloque.group(1))):
+                    if (isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name)
+                            and nodo.func.id == "t"):
+                        clave, literal = nodo.args[:2]
+                        assert isinstance(clave, ast.Constant)
+                        assert isinstance(literal, ast.Constant)
+                        self.assertIn(clave.value, es, ruta.name)
+                        self.assertEqual(literal.value, es[clave.value], ruta.name)
+                        llamadas += 1
+        self.assertGreater(llamadas, 0)
+
+
 class Integracion(unittest.TestCase):
     def ejecutar(self, args, idioma="en", entrada=None, cwd=None):
         with tempfile.TemporaryDirectory() as td:
@@ -255,6 +275,47 @@ class Integracion(unittest.TestCase):
                 args, input=entrada, capture_output=True, text=True,
                 env=_env_base(td, AUDITOR_IDIOMA=idioma), cwd=cwd or td,
                 timeout=60, check=False)
+
+    def test_auxiliares_bash_en_sin_interaccion(self):
+        casos = (
+            ("run_captura_wifi.sh", ["--interfaz", "wlan0", "--ssid", "Lab",
+                                     "--canal", "6", "--dry-run"], "passive scan"),
+            ("run_captura_wifi_wps.sh", ["--interfaz", "wlan0", "--bssid",
+                                         "02:11:22:33:44:55", "--canal", "6",
+                                         "--dry-run"], "passive observation"),
+            ("run_reaver_largo.sh", ["--interfaz", "wlan0mon", "--bssid",
+                                     "02:11:22:33:44:55", "--canal", "6",
+                                     "--dry-run"], "Plan: extended Reaver test"),
+            ("osint_url.sh", ["https://example.invalid", "--dry-run"],
+             "HTTP chain"),
+        )
+        for nombre, args, esperado in casos:
+            with self.subTest(script=nombre):
+                r = self.ejecutar(["bash", str(AQUI / nombre), *args], entrada="")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn(esperado, r.stdout)
+                self.assertEqual(r.stderr, "")
+                self.assertNotIn("Idioma / Language", r.stdout)
+
+    def test_protocolo_wps_identico_en_es_en(self):
+        codigo = ("import wps_capture_utils as w; "
+                  "print(*w.estado_wps(['02:11:22:33:44:55 6 -40 2.0 No Lab'], "
+                  "'02:11:22:33:44:55', 6))")
+        salidas = []
+        for idioma in ("es", "en"):
+            r = self.ejecutar([sys.executable, "-c", codigo], idioma=idioma,
+                               cwd=str(AQUI))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            salidas.append(r.stdout)
+        self.assertEqual(salidas, ["2.0 No\n", "2.0 No\n"])
+
+    def test_probe_plan_en_desde_otro_directorio(self):
+        r = self.ejecutar([sys.executable, str(AQUI / "wpsplinter_probe.py"),
+                           "--interfaz", "wlan0mon", "--ssid", "Lab", "--dry-run"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Plan: 2 strikes", r.stdout)
+        self.assertIn("RISK:", r.stdout)
+        self.assertEqual(r.stderr, "")
 
     def test_plan_php_directo_y_despachado_iguales_en(self):
         directo = self.ejecutar([sys.executable, str(AQUI / "extras_php.py"),

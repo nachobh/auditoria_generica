@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Genera candidatos offline acotados a partir de semillas autorizadas."""
 
+from i18n import t
 import argparse
 from datetime import date
 import os
@@ -67,7 +68,9 @@ def guardar(destino, candidatos):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=t(
+        'variants.cli.description',
+        'Genera candidatos offline acotados a partir de semillas autorizadas.'))
     parser.add_argument("--salida", required=True, type=Path)
     parser.add_argument("semillas", nargs="+", type=Path)
     args = parser.parse_args()
@@ -76,7 +79,7 @@ def main():
     for nombre, candidatos in grupos.items():
         if candidatos:
             guardar(args.salida / f"extra_{nombre}.txt", candidatos)
-            print(f"{nombre}: {len(candidatos)} candidatos")
+            print((t('variants.output.candidates', '{value}: {detail} candidatos', value=nombre, detail=len(candidatos))))
 
 
 if __name__ == "__main__":
