@@ -3,6 +3,21 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.42.2] - 2026-12-18
+### Arreglado
+- `select_network` respondía FAIL tras añadir la red: el `reconfigure`
+  intermedio recarga el fichero de conf y **descarta la red creada en
+  runtime**. La secuencia correcta es add_network → set_network →
+  select_network, sin reconfigure. Verificado en placa: la Orange Pi pasó
+  de MiFibra-7330 a MiFibra-casa con el kit (1.42.2) y su script de
+  reporte al VPS confirmó conexión e IP.
+
+## [1.42.1] - 2026-12-18
+### Arreglado
+- Sintaxis clásica de wpa_cli (`add_network`/`set_network`/`select_network`):
+  los wpa_cli viejos de las placas responden «Unknown command 'network'» al
+  subcomando moderno `network add`.
+
 ## [1.42.0] - 2026-12-18
 ### Añadido
 - `wifi-conectar` funciona **sin NetworkManager** (compatibilidad con las
