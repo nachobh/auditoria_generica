@@ -1,0 +1,13 @@
+{
+  "cli.dni.check_plan": "comprobar la letra oficial de {value}",
+  "common.back": "Volver",
+  "menu.main.files": "Auditoría de ficheros",
+  "menu.main.group": "Grupo",
+  "menu.main.other": "Otros",
+  "menu.main.exit": "Salir",
+  "menu.main.title": "Auditoría guiada",
+  "menu.main.unknown": "grupo desconocido: {group}",
+  "menu.main.web": "Auditoría Web",
+  "menu.main.wifi": "Auditoría WiFi",
+  "ui.dialog.title": "Auditoría de red"
+}

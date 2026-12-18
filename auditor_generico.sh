@@ -148,6 +148,158 @@ ok(){ printf '[+] %s\n' "$*"; }
 aviso(){ printf '[!] %s\n' "$*" >&2; }
 err(){ printf '[-] %s\n' "$*" >&2; }
 
+# ------------------------------------------------------------- i18n (v1.43.0)
+# Catálogos i18n/{es,en}.json leídos por i18n.py. El español es el respaldo
+# duro: cada t() lleva su literal ES y, si falta Python, el catálogo o la
+# clave, la interfaz sigue en español. Precedencia de idioma:
+# --idioma > AUDITOR_IDIOMA > preferencia guardada > es (nunca el locale del
+# sistema: LC_ALL=C protege los parsers y un escritorio inglés no debe
+# cambiar la suite de tests).
+declare -A I18N_TXT=()
+I18N_CARGADO=0
+IDIOMA=es
+IDIOMA_CLI=
+IDIOMA_FORZAR=0
+IDIOMA_EXPLICITO=0
+IDIOMA_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/kit-auditoria-claves/idioma"
+
+i18n_cargar(){
+  [ "$I18N_CARGADO" -eq 1 ] && return 0
+  I18N_CARGADO=1
+  # UN solo intérprete por arranque: python3 vuelca ambos idiomas en registros
+  # NUL «lang␟clave␟texto» y se leen con read -d '' (una `$( )` por etiqueta
+  # costaría un proceso por mensaje en placas lentas)
+  local sep=$'\037' marca rec resto lang clave txt
+  marca="OK${sep}dump${sep}hecho"
+  while IFS= read -r -d '' rec; do
+    [ "$rec" = "$marca" ] && continue
+    lang=${rec%%"$sep"*}
+    resto=${rec#*"$sep"}
+    clave=${resto%%"$sep"*}
+    txt=${resto#*"$sep"}
+    case "$lang" in
+      es|en) I18N_TXT["$lang.$clave"]=$txt;;
+    esac
+  done < <(python3 "$SCRIPT_DIR/i18n.py" --dump 2>/dev/null)
+}
+
+# t VARIABLE clave respaldo [campo valor ...] — sin subshell: asigna a VARIABLE
+t(){
+  local _v=$1 _k=$2 _r=$3
+  shift 3
+  i18n_cargar
+  local _tpl="${I18N_TXT[$IDIOMA.$_k]-${I18N_TXT[es.$_k]-$_r}}"
+  local _out= _resto _pre _nombre _val _i _encontrado _n
+  while [ -n "$_tpl" ]; do
+    if [ "${_tpl:0:2}" = '{{' ]; then _out+='{'; _tpl=${_tpl:2}
+    elif [ "${_tpl:0:2}" = '}}' ]; then _out+='}'; _tpl=${_tpl:2}
+    elif [[ "$_tpl" == \{* && "$_tpl" == *\}* ]]; then
+      _resto=${_tpl#\{}
+      _nombre=${_resto%%\}*}
+      _encontrado=0
+      if [[ "$_nombre" =~ ^[a-z][a-z0-9_]*$ ]] && [ "$#" -gt 0 ]; then
+        _i=1
+        while [ "$_i" -lt "$#" ]; do
+          if [ "${!_i}" = "$_nombre" ]; then
+            _n=$((_i+1)); _val=${!_n}; _encontrado=1; break
+          fi
+          _i=$((_i+2))
+        done
+      fi
+      if [ "$_encontrado" -eq 1 ]; then
+        _out+="$_val"; _tpl=${_resto#*\}}
+      else
+        _out+='{'; _tpl=${_tpl:1}
+      fi
+    elif [[ "$_tpl" == *\{* ]]; then
+      _pre=${_tpl%%\{*}; _out+="$_pre"; _tpl=${_tpl:${#_pre}}
+    else
+      _out+="$_tpl"; _tpl=
+    fi
+  done
+  printf -v "$_v" '%s' "$_out"
+}
+
+# tr_ clave respaldo [campo valor ...] — variante que imprime (útil dentro de
+# argumentos); cuesta un subshell, úsala solo donde no haya bucle caliente
+tr_(){ local _x; t _x "$@"; printf '%s' "$_x"; }
+
+idioma_guardar(){
+  local v=$1 dir=${IDIOMA_FILE%/*} tmp
+  case "$v" in es|en) ;; *) return 1;; esac
+  [ -n "$dir" ] && [ "${dir:0:1}" = / ] || return 1
+  if [ ! -d "$dir" ] && ! mkdir -p -- "$dir"; then
+    aviso "no se puede guardar el idioma (sin permisos en $dir)"; return 1
+  fi
+  chmod 700 -- "$dir" 2>/dev/null
+  if [ -L "$IDIOMA_FILE" ] || { [ -e "$IDIOMA_FILE" ] && [ ! -f "$IDIOMA_FILE" ]; }; then
+    return 1
+  fi
+  tmp=$(mktemp -- "$dir/.idioma.XXXXXX") || return 1
+  if ! printf '%s\n' "$v" > "$tmp"; then rm -f -- "$tmp"; return 1; fi
+  chmod 600 -- "$tmp" 2>/dev/null
+  if ! mv -f -- "$tmp" "$IDIOMA_FILE"; then rm -f -- "$tmp"; return 1; fi
+  return 0
+}
+
+resolver_idioma(){
+  local v= origen=
+  if [ -n "$IDIOMA_CLI" ]; then v=$IDIOMA_CLI; origen=cli
+  elif [ -n "${AUDITOR_IDIOMA:-}" ]; then v=$AUDITOR_IDIOMA; origen=entorno
+  elif [ -f "$IDIOMA_FILE" ] && [ ! -L "$IDIOMA_FILE" ]; then
+    v=$(head -n1 -- "$IDIOMA_FILE" 2>/dev/null) || v=; origen=fichero
+  fi
+  case "$v" in
+    es|en) IDIOMA=$v;;
+    '') IDIOMA=es;;
+    *) if [ "$origen" = cli ]; then
+         err "idioma desconocido: $v (válido: es|en|preguntar)"; exit 2
+       fi
+       aviso "idioma inválido o preferencia corrupta ($v): uso español"
+       IDIOMA=es;;
+  esac
+  if [ -n "$IDIOMA_CLI" ] || [ -n "${AUDITOR_IDIOMA:-}" ]; then
+    IDIOMA_EXPLICITO=1
+  fi
+  export AUDITOR_IDIOMA=$IDIOMA
+}
+
+# Selector autónomo: texto fijo bilingüe (existe ANTES de elegir idioma), no
+# pasa por el búfer de menús. Cancelar/EOF = salir limpio sin ejecutar nada.
+seleccionar_idioma(){
+  local r=
+  if [ "$UI" != consola ]; then
+    case "$UI" in
+      whiptail|dialog)
+        r=$("$UI" --title "Idioma / Language" \
+              --menu "Elige idioma / Choose language" 0 0 2 \
+              1 Español 2 English 3>&1 1>&2 2>&3) \
+          || exit 0;;
+      zenity)
+        r=$(zenity --title "Idioma / Language" \
+              --text "Elige idioma / Choose language" --list \
+              --column "Idioma" --hide-header "1) Español" "2) English") \
+          || exit 0
+        r=${r%%)*};;
+      kdialog)
+        r=$(kdialog --title "Idioma / Language" --menu \
+              "Elige idioma / Choose language" 1 Español 2 English) \
+          || exit 0;;
+    esac
+  else
+    printf '=== Idioma / Language ===\n  1) Español\n  2) English\n' >&2
+    printf 'Elige idioma / Choose language [1]: ' >&2
+    IFS= read -r r || exit 0
+  fi
+  case "$r" in
+    2|English|en) IDIOMA=en;;
+    *) IDIOMA=es;;
+  esac
+  export AUDITOR_IDIOMA=$IDIOMA
+  idioma_guardar "$IDIOMA" || true
+  IDIOMA_EXPLICITO=1
+}
+
 alias_modo(){
   case "$1" in
     wps) printf 'wifi-wps-pin';;
@@ -254,6 +406,11 @@ Tipos (--tipo):
                 clones auditor_whiptail.sh / auditor_dialog.sh /
                 auditor_zenity.sh / auditor_kdialog.sh arrancan cada UI
                 (pensados para R36S con joystick o tablets Armbian)
+  --idioma <es|en|preguntar> (o AUDITOR_IDIOMA=es|en): idioma de la
+                interfaz; español por defecto. La primera vez que entras por
+                el menú interactivo se pregunta y se guarda la preferencia en
+                ~/.config/kit-auditoria-claves/idioma (--idioma preguntar la
+                cambia cuando quieras). Colabora añadiendo i18n/<idioma>.json.
   wifi-mac      cambia/randomiza la MAC de la interfaz (--mac AA:..|random)
                 o la restaura de fábrica (--restaurar)
   live-scan     escaneo vivo por emanación con watch+nmcli (sin monitor;
@@ -3219,6 +3376,13 @@ seleccionar_objetivo(){
   # prompt del menú vería el centinela viejo y despacharía el defecto sin
   # abrir ningún diálogo — así se «murieron» los accesores GUI de la R36S)
   rm -f -- "$(sesion_condenada_file)" 2>/dev/null
+  # idioma: la primera vez (sin flag, sin entorno y sin preferencia guardada)
+  # se pregunta al entrar por el menú interactivo; con stdin pipeado no se
+  # consume ni una línea y manda español
+  if [ "$IDIOMA_EXPLICITO" -eq 0 ] && [ ! -f "$IDIOMA_FILE" ] && \
+     { [ -t 0 ] || [ "$UI" != consola ]; }; then
+    seleccionar_idioma
+  fi
   # política de secretos: se pregunta SIEMPRE al entrar en el menú (tty real o
   # diálogos GUI); con stdin pipeado o --yes manda la CLI. Se responde una vez
   # por sesión y aplica a todos los ataques de esta ejecución.
@@ -3233,18 +3397,27 @@ seleccionar_objetivo(){
   if [ "$GUARDAR_SECRETOS" -eq 1 ] || [ "$MOSTRAR_SECRETOS" -eq 1 ]; then
     export AUDITOR_MOSTRAR_SECRETOS=1
   fi
-  local grupo
+  local grupo _gt _gf _gw _gweb _go _g0 _gg
   while true; do
-    printf '=== Auditoría guiada ===\n'
-    printf '  1) Auditoría de ficheros\n  2) Auditoría WiFi\n  3) Auditoría Web\n  4) Otros\n  0) Salir\n'
-    grupo=$(preguntar 'Grupo' 0)
+    t _gt menu.main.title 'Auditoría guiada'
+    t _gf menu.main.files 'Auditoría de ficheros'
+    t _gw menu.main.wifi 'Auditoría WiFi'
+    t _gweb menu.main.web 'Auditoría Web'
+    t _go menu.main.other 'Otros'
+    t _g0 menu.main.exit 'Salir'
+    printf '=== %s ===\n' "$_gt"
+    printf '  1) %s\n  2) %s\n  3) %s\n  4) %s\n  0) %s\n' \
+      "$_gf" "$_gw" "$_gweb" "$_go" "$_g0"
+    t _gg menu.main.group 'Grupo'
+    grupo=$(preguntar "$_gg" 0)
     case "$grupo" in
       0) exit 0;;
       1) menu_ficheros;;
       2) menu_wifi;;
       3) menu_web;;
       4) menu_otros;;
-      *) err "grupo desconocido: $grupo";;
+      *) t _gt menu.main.unknown 'grupo desconocido: {group}' group "$grupo"
+         err "$_gt";;
     esac
   done
 }
@@ -4260,14 +4433,19 @@ main(){
   # --ui <consola|whiptail|dialog|zenity|kdialog>: se retira de los argumentos
   # (los módulos no lo conocen) y se queda sólo en UI; AUDITOR_UI hace lo
   # mismo para los clones sin pasar argumentos
-  local ui_cli=0
+  local ui_cli=0 idioma_cli=0
   for ((i=0; i+1<${#entrada[@]}; i++)); do
     [ "${entrada[$i]}" = --ui ] && { UI=${entrada[$((i+1))]}; ui_cli=1; }
+    [ "${entrada[$i]}" = --idioma ] && { IDIOMA_CLI=${entrada[$((i+1))]}; idioma_cli=1; }
   done
-  if [ "$ui_cli" -eq 1 ]; then
+  # --idioma preguntar: fuerza el selector aunque exista entorno/preferencia
+  if [ "${IDIOMA_CLI:-}" = preguntar ]; then IDIOMA_FORZAR=1; IDIOMA_CLI=; fi
+  if [ "$ui_cli" -eq 1 ] || [ "$idioma_cli" -eq 1 ]; then
     local -a filtrado=()
     for ((i=0; i<${#entrada[@]}; i++)); do
-      if [ "${entrada[$i]}" = --ui ]; then i=$((i+1)); continue; fi
+      case "${entrada[$i]}" in
+        --ui|--idioma) i=$((i+1)); continue;;
+      esac
       filtrado+=("${entrada[$i]}")
     done
     set -- "${filtrado[@]}"
@@ -4276,6 +4454,16 @@ main(){
     consola|whiptail|dialog|zenity|kdialog) ;;
     *) err "UI desconocida: $UI (válida: consola|whiptail|dialog|zenity|kdialog)"; exit 2;;
   esac
+  # el idioma se resuelve ANTES de cualquier mensaje, ayuda o despacho a
+  # módulos (AUDITOR_IDIOMA exportado es el canal hacia los extras_*.py)
+  resolver_idioma
+  if [ "$IDIOMA_FORZAR" -eq 1 ]; then
+    if [ "$UI" != consola ] || [ -t 0 ]; then
+      seleccionar_idioma
+    else
+      err "--idioma preguntar necesita terminal o interfaz gráfica"; exit 2
+    fi
+  fi
   if es_modo_extra "$modo_extra"; then
     despachar_extra "$@"
     exit $?

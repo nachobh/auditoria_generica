@@ -123,7 +123,7 @@ class ExtraTests(unittest.TestCase):
         # «retrasar» en el prompt de interfaz monitor + plan: ni hardware ni
         # ciclo; el equivalente CLI sale con la base resuelta
         with tempfile.TemporaryDirectory() as estado:
-            entorno = dict(os.environ, XDG_STATE_HOME=estado, AUDITOR_MON_BASE="w")
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", XDG_STATE_HOME=estado, AUDITOR_MON_BASE="w")
             proceso = subprocess.run(
                 ["bash", str(AUDITOR)],
                 input=entrada_menu(13, "retrasar\n02:11:22:33:44:55\n\n\nplan\n"),
@@ -136,7 +136,7 @@ class ExtraTests(unittest.TestCase):
 
     def test_cli_interfaz_retrasar_dry_run(self):
         with tempfile.TemporaryDirectory() as estado:
-            entorno = dict(os.environ, XDG_STATE_HOME=estado, AUDITOR_MON_BASE="w")
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", XDG_STATE_HOME=estado, AUDITOR_MON_BASE="w")
             proceso = subprocess.run(
                 ["bash", str(AUDITOR), "--tipo", "wifi-deauth", "--interfaz", "retrasar",
                  "--bssid", "02:11:22:33:44:55", "--golpes", "10", "--dry-run"],
@@ -158,7 +158,7 @@ class ExtraTests(unittest.TestCase):
         # AUDITOR_MON_DIFERIDO=sync corre el ciclo en primer plano (tests);
         # sin root ni radio la activación falla y el ataque NO llega a salir
         with tempfile.TemporaryDirectory() as estado:
-            entorno = dict(os.environ, XDG_STATE_HOME=estado, AUDITORIA_DIR=estado,
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", XDG_STATE_HOME=estado, AUDITORIA_DIR=estado,
                            AUDITOR_MON_BASE="w", AUDITOR_MON_DIFERIDO="sync")
             proceso = subprocess.run(
                 ["bash", str(AUDITOR), "--tipo", "wifi-deauth", "--interfaz", "retrasar",
@@ -183,7 +183,7 @@ class ExtraTests(unittest.TestCase):
         if shutil.which("kdialog"):
             self.skipTest("kdialog instalado: no aplica")
         with tempfile.TemporaryDirectory() as estado:
-            entorno = dict(os.environ, AUDITOR_UI="kdialog", XDG_STATE_HOME=estado)
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", AUDITOR_UI="kdialog", XDG_STATE_HOME=estado)
             proceso = subprocess.run(["bash", str(AUDITOR)], input="",
                                      capture_output=True, text=True, timeout=10,
                                      env=entorno)
@@ -206,7 +206,7 @@ class ExtraTests(unittest.TestCase):
                             'esac\nexit 0\n')
             stub.chmod(0o755)
             cola.write_text("n\nn\n2\n0\n0\n")  # n/n: mostrar/guardar secretos
-            entorno = dict(os.environ, AUDITOR_UI="whiptail",
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", AUDITOR_UI="whiptail",
                            PATH=f"{td}:{os.environ['PATH']}",
                            STUB_Q=str(cola), STUB_LOG=str(log),
                            XDG_STATE_HOME=td)
@@ -227,7 +227,7 @@ class ExtraTests(unittest.TestCase):
         import signal
         import time
         with tempfile.TemporaryDirectory() as estado:
-            entorno = dict(os.environ, XDG_STATE_HOME=estado)
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", XDG_STATE_HOME=estado)
             p = subprocess.Popen(["bash", str(AUDITOR)], stdin=subprocess.PIPE,
                                  stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL, env=entorno,
@@ -247,7 +247,7 @@ class ExtraTests(unittest.TestCase):
                 "[diferido] restaurado\n"
                 "AP 1 F0:81:75:68:B9:E6 6 -40 RedPrueba\n"
                 "AP 2 02:AA:BB:CC:DD:EE 11 -70 OtraRed\n")
-            entorno = dict(os.environ, AUDITORIA_DIR=estado, XDG_STATE_HOME=estado)
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", AUDITORIA_DIR=estado, XDG_STATE_HOME=estado)
             proceso = subprocess.run(
                 ["bash", str(AUDITOR)], input="2\n2\n1\ns\n0\n0\n0\n0\n",
                 capture_output=True, text=True, timeout=30, env=entorno)
@@ -261,7 +261,7 @@ class ExtraTests(unittest.TestCase):
         # cancelar (EOF → rc 141) el prompt 1/2/0 NO debe lanzar el escaneo
         # clasico: es justo el que tumba el SSH del que audita
         with tempfile.TemporaryDirectory() as estado:
-            entorno = dict(os.environ, AUDITORIA_DIR=estado, XDG_STATE_HOME=estado)
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", AUDITORIA_DIR=estado, XDG_STATE_HOME=estado)
             proceso = subprocess.run(
                 ["bash", str(AUDITOR)], input="2\n2\n1\n",
                 capture_output=True, text=True, timeout=30, env=entorno)
@@ -285,7 +285,7 @@ class ExtraTests(unittest.TestCase):
                             'esac\nexit 0\n')
             stub.chmod(0o755)
             cola.write_text("n\nn\n1\n1\n")  # n/n secretos; Grupo=ficheros → 1 → ruta: cancel
-            entorno = dict(os.environ, AUDITOR_UI="whiptail",
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", AUDITOR_UI="whiptail",
                            PATH=f"{td}:{os.environ['PATH']}",
                            STUB_Q=str(cola), XDG_STATE_HOME=td)
             proceso = subprocess.run(["bash", str(AUDITOR)], stdin=subprocess.DEVNULL,
@@ -300,7 +300,7 @@ class ExtraTests(unittest.TestCase):
         # el monitor (SSH caído y red perdida para nada): la prevalidación
         # debe cancelarlo antes de tocar nada
         with tempfile.TemporaryDirectory() as estado:
-            entorno = dict(os.environ, XDG_STATE_HOME=estado, AUDITORIA_DIR=estado,
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", XDG_STATE_HOME=estado, AUDITORIA_DIR=estado,
                            AUDITOR_MON_BASE="w", AUDITOR_MON_DIFERIDO="sync")
             proceso = subprocess.run(
                 ["bash", str(AUDITOR), "--tipo", "wifi-deauth", "--interfaz",
@@ -327,7 +327,7 @@ class ExtraTests(unittest.TestCase):
         if not dev or shutil.which("script") is None:
             self.skipTest("sin ruta por defecto o sin `script`")
         with tempfile.TemporaryDirectory() as estado:
-            entorno = dict(os.environ, XDG_STATE_HOME=estado, AUDITORIA_DIR=estado,
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", XDG_STATE_HOME=estado, AUDITORIA_DIR=estado,
                            AUDITOR_MON_BASE=dev, AUDITOR_MON_SYSTEMD="0")
             proceso = subprocess.run(
                 ["script", "-qec",
@@ -351,7 +351,7 @@ class ExtraTests(unittest.TestCase):
                 "AP 1 F0:81:75:68:B9:E6 6 -40 RedGuardada\n"
                 "AP 2 02:AA:BB:CC:DD:EE 11 -70 OtraRed\n")
             self._stub_whiptail(td, "2\n3\n2\n3\nRedPrueba\n5\n2\n3\n1\n")
-            entorno = dict(os.environ, AUDITOR_UI="whiptail",
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", AUDITOR_UI="whiptail",
                            PATH=f"{td}:{os.environ['PATH']}",
                            STUB_Q=f"{td}/cola", STUB_LOG=f"{td}/log",
                            XDG_STATE_HOME=td, AUDITORIA_DIR=td,
@@ -378,7 +378,7 @@ class ExtraTests(unittest.TestCase):
             self.skipTest("sin ruta por defecto o sin `script`")
         with tempfile.TemporaryDirectory() as td:
             self._stub_whiptail(td, "2\n3\n2\n3\nescanear\n1\n2\n")
-            entorno = dict(os.environ, AUDITOR_UI="whiptail",
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", AUDITOR_UI="whiptail",
                            PATH=f"{td}:{os.environ['PATH']}",
                            STUB_Q=f"{td}/cola", STUB_LOG=f"{td}/log",
                            XDG_STATE_HOME=td, AUDITORIA_DIR=td,
@@ -400,7 +400,7 @@ class ExtraTests(unittest.TestCase):
             d = Path(td) / "monitor_diferido"
             d.mkdir()
             (d / ".sesion_condenada").write_text("")
-            entorno = dict(os.environ, XDG_STATE_HOME=td, AUDITORIA_DIR=td)
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", XDG_STATE_HOME=td, AUDITORIA_DIR=td)
             proceso = subprocess.run(["bash", str(AUDITOR)], input="0\n",
                                      capture_output=True, text=True, timeout=30,
                                      env=entorno)
@@ -414,7 +414,7 @@ class ExtraTests(unittest.TestCase):
         # entrar si mostrar y si guardar la contraseña hallada
         with tempfile.TemporaryDirectory() as td:
             self._stub_whiptail(td, "0\n")
-            entorno = dict(os.environ, AUDITOR_UI="whiptail",
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", AUDITOR_UI="whiptail",
                            PATH=f"{td}:{os.environ['PATH']}",
                            STUB_Q=f"{td}/cola", STUB_LOG=f"{td}/log",
                            XDG_STATE_HOME=td, AUDITORIA_DIR=td)
@@ -457,7 +457,7 @@ class ExtraTests(unittest.TestCase):
         # después — lo que prueba que SÍ llegó a lanzar)
         with tempfile.TemporaryDirectory() as td:
             self._stub_whiptail(td, "2\n3\n4\n3\n!\n!\n!\n2\n1\n02:11:22:33:44:55\n")
-            entorno = dict(os.environ, AUDITOR_UI="whiptail",
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", AUDITOR_UI="whiptail",
                            PATH=f"{td}:{os.environ['PATH']}",
                            STUB_Q=f"{td}/cola", STUB_LOG=f"{td}/log",
                            XDG_STATE_HOME=td, AUDITORIA_DIR=td,
@@ -472,7 +472,7 @@ class ExtraTests(unittest.TestCase):
         # 0) Volver atrás en el bloque de destino: ni monitor ni ataque
         with tempfile.TemporaryDirectory() as td:
             self._stub_whiptail(td, "2\n3\n4\n3\n!\n!\n!\n2\n0\n")
-            entorno = dict(os.environ, AUDITOR_UI="whiptail",
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", AUDITOR_UI="whiptail",
                            PATH=f"{td}:{os.environ['PATH']}",
                            STUB_Q=f"{td}/cola", STUB_LOG=f"{td}/log",
                            XDG_STATE_HOME=td, AUDITORIA_DIR=td,
@@ -494,7 +494,7 @@ class ExtraTests(unittest.TestCase):
             viejo = d / "wifi-escanear_clasico_20260101-000000_1_1.log"
             viejo.write_text("AP 1 F0:81:75:68:B9:E6 6 -40 RedGuardada\n")
             os.utime(viejo, (time.time() - 7200, time.time() - 7200))
-            entorno = dict(os.environ, AUDITORIA_DIR=estado, XDG_STATE_HOME=estado)
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", AUDITORIA_DIR=estado, XDG_STATE_HOME=estado)
             proceso = subprocess.run(
                 ["bash", str(AUDITOR)], input="2\n2\n4\n1\n0\n0\n0\n",
                 capture_output=True, text=True, timeout=30, env=entorno)
@@ -514,7 +514,7 @@ class ExtraTests(unittest.TestCase):
             viejo = d / "wifi-escanear_clasico_20260101-000000_1_1.log"
             viejo.write_text("AP 1 F0:81:75:68:B9:E6 6 -40 RedGuardada\n")
             os.utime(viejo, (time.time() - 7200, time.time() - 7200))
-            entorno = dict(os.environ, AUDITORIA_DIR=estado, XDG_STATE_HOME=estado)
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", AUDITORIA_DIR=estado, XDG_STATE_HOME=estado)
             proceso = subprocess.run(
                 ["bash", str(AUDITOR)],
                 input="2\n3\n4\n1\nescanear\n1\n3\n1\n\n\n\nplan\n0\n0\n0\n",
@@ -546,7 +546,7 @@ class ExtraTests(unittest.TestCase):
             # 2=wifi 4=WPS 1=wash | interfaz:1 (usar defecto) canal:"" s:10 |
             # accion:1 (plan); luego cancelaciones hasta salir
             cola.write_text("n\nn\n2\n4\n1\n1\n\n10\n1\n")
-            entorno = dict(os.environ, AUDITOR_UI="whiptail",
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", AUDITOR_UI="whiptail",
                            PATH=f"{td}:{os.environ['PATH']}",
                            STUB_Q=str(cola), STUB_LOG=str(log),
                            XDG_STATE_HOME=td)
@@ -836,7 +836,7 @@ class ExtraTests(unittest.TestCase):
                     entradas = f"{opcion}\n" + "\n" * 6
                 entradas = entrada_menu(opcion, entradas.split("\n", 1)[1])
                 with tempfile.TemporaryDirectory() as estado:
-                    entorno = dict(os.environ, XDG_STATE_HOME=estado)
+                    entorno = dict(os.environ, AUDITOR_IDIOMA="es", XDG_STATE_HOME=estado)
                     proceso = subprocess.run(["bash", str(AUDITOR)], input=entradas,
                                              capture_output=True, text=True,
                                              timeout=10, env=entorno)
@@ -882,7 +882,7 @@ class ExtraTests(unittest.TestCase):
                 ["bash", str(AUDITOR), "--dry-run"],
                 input="2\n1\n5\n1\n\n1\n", capture_output=True,
                 text=True, timeout=20,
-                env=dict(os.environ, XDG_STATE_HOME=td))
+                env=dict(os.environ, AUDITOR_IDIOMA="es", XDG_STATE_HOME=td))
         self.assertEqual(proceso.returncode, 0, proceso.stderr)
         self.assertIn("MAC de", proceso.stdout + proceso.stderr)
         self.assertIn("Plan: fijar MAC", proceso.stdout)
@@ -1017,7 +1017,7 @@ class DniUtilsTests(unittest.TestCase):
 
     def cli(self, *args):
         with tempfile.TemporaryDirectory() as estado:
-            entorno = dict(os.environ, XDG_STATE_HOME=estado)
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", XDG_STATE_HOME=estado)
             return subprocess.run(["bash", str(AUDITOR), *args],
                                   capture_output=True, text=True,
                                   timeout=30, env=entorno)
@@ -1052,7 +1052,7 @@ class DniUtilsTests(unittest.TestCase):
         # grupo 4 (Otros) → 9 (Utilidades DNI) → 2 (aleatorio) →
         # 1 (comprobar) → dni → volver → volver → salir
         with tempfile.TemporaryDirectory() as estado:
-            entorno = dict(os.environ, XDG_STATE_HOME=estado)
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", XDG_STATE_HOME=estado)
             r = subprocess.run(["bash", str(AUDITOR)],
                                input="4\n9\n2\n1\n12345678Z\n0\n0\n0\n",
                                capture_output=True, text=True, timeout=30,
@@ -1070,7 +1070,7 @@ class OsintUrlTests(unittest.TestCase):
 
     def cli(self, *args):
         with tempfile.TemporaryDirectory() as estado:
-            entorno = dict(os.environ, XDG_STATE_HOME=estado)
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", XDG_STATE_HOME=estado)
             return subprocess.run(["bash", str(AUDITOR), *args],
                                   capture_output=True, text=True,
                                   timeout=60, env=entorno)
@@ -1130,7 +1130,7 @@ class OsintUrlTests(unittest.TestCase):
         # grupo 4 (Otros) → 10 (OSINT) → URL en puerto cerrado → sin respuesta
         # (conexión rechazada) → volver ×3
         with tempfile.TemporaryDirectory() as estado:
-            entorno = dict(os.environ, XDG_STATE_HOME=estado)
+            entorno = dict(os.environ, AUDITOR_IDIOMA="es", XDG_STATE_HOME=estado)
             r = subprocess.run(["bash", str(AUDITOR)],
                                input="4\n10\nhttp://127.0.0.1:9/x\n1\n2\n"
                                      "0\n0\n0\n",

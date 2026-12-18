@@ -1,0 +1,13 @@
+{
+  "cli.dni.check_plan": "check the official letter for {value}",
+  "common.back": "Back",
+  "menu.main.files": "File audit",
+  "menu.main.group": "Group",
+  "menu.main.other": "Others",
+  "menu.main.exit": "Exit",
+  "menu.main.title": "Guided audit",
+  "menu.main.unknown": "unknown group: {group}",
+  "menu.main.web": "Web audit",
+  "menu.main.wifi": "WiFi audit",
+  "ui.dialog.title": "Network audit"
+}
