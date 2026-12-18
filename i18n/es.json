@@ -994,7 +994,7 @@
   "multi.injector_error": "el inyector respondió rc={rc}; si usa monitor diferido la tanda sigue su ciclo — seguimos capturando",
   "multi.burst_sent": "tanda {n}/{total} enviada (inyector: {inyector})",
   "multi.start": "capturando en {iface} (canal {canal}) mientras {inyector} lanza las desautenticaciones; Ctrl-C termina y conserva lo capturado",
-  "multi.handshake_captured": "handshake capturado: {artefacto} (pcap en {pcap}); crack con --tipo wifi",
+  "multi.handshake_captured": "handshake capturado: {artefacto} (captura en {pcap}); crack con --tipo wifi",
   "multi.interrupted": "interrumpido; captura parcial en {pcap}",
   "multi.no_handshake": "sin handshake tras {n} deauth en {s}s: inconcluyente (¿clientes asociados? ¿inyector en el canal del AP?)",
   "node.ataque.already_down": "fase: ataque — SERVICIO_YA_CAIDO_ANTES_DE_LA_SONDA (baseline {value}/{detail}): resultado no atribuible",

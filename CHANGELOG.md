@@ -3,6 +3,18 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.44.2] - 2026-12-18
+### Arreglado (prueba real multi-ataque)
+- Con contraseña SSH (`SSHPASS`+`sshpass`) el comando remoto llevaba
+  `BatchMode=yes`, que deshabilita el prompt de password que sshpass
+  responde: todo intento remoto moría con rc 255 sin conectar. BatchMode
+  solo en la rama de clave pública.
+- Detección del handshake: `airodump-ng` escribe la captura como
+  `-01.cap` aunque se pida `--output-format pcap`; el sondeo miraba
+  `-01.pcap` (vacío) y nunca habría visto el EAPOL. Se busca el fichero
+  real (`-01.cap` primero) y el marcador t=0 se crea sobre ese nombre.
+- Los catálogos es/en acompañan el texto corregido (`captura en {pcap}`).
+
 ## [1.44.1] - 2026-12-18
 ### Arreglado
 - `wifi-multi` con inyector remoto diferido (`--remoto-interfaz retrasar`):

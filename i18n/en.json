@@ -994,7 +994,7 @@
   "multi.injector_error": "the injector answered rc={rc}; if it uses deferred monitor the burst keeps running detached — still capturing",
   "multi.burst_sent": "burst {n}/{total} sent (injector: {inyector})",
   "multi.start": "capturing on {iface} (channel {canal}) while {inyector} fires the deauths; Ctrl-C stops and keeps what was captured",
-  "multi.handshake_captured": "handshake captured: {artefacto} (pcap at {pcap}); crack with --tipo wifi",
+  "multi.handshake_captured": "handshake captured: {artefacto} (capture at {pcap}); crack with --tipo wifi",
   "multi.interrupted": "interrupted; partial capture at {pcap}",
   "multi.no_handshake": "no handshake after {n} deauths in {s}s: inconclusive (associated clients? injector on the AP channel?)",
   "node.ataque.already_down": "phase: attack — SERVICE_DOWN_BEFORE_PROBE (baseline {value}/{detail}): result cannot be attributed",

@@ -63,9 +63,20 @@ def _clientes_del_csv(ruta):
     return clientes
 
 
-def _handshake(pcap, conversor, destino):
-    """True si el pcap acumulado ya contiene EAPOL convertible a 22000."""
-    if not pcap.exists() or pcap.stat().st_size < 100:
+def _captura_real(base):
+    """El fichero de captura que airodump-ng escribe de verdad (con
+    --output-format pcap esta versión lo llama -01.cap)."""
+    for ext in ("-01.cap", "-01.pcap"):
+        p = Path(str(base) + ext)
+        if p.exists() and p.stat().st_size >= 100:
+            return p
+    return None
+
+
+def _handshake(base, conversor, destino):
+    """True si la captura acumulada ya contiene EAPOL convertible."""
+    pcap = _captura_real(base)
+    if pcap is None:
         return False
     try:
         subprocess.run([conversor, "-o", str(destino), str(pcap)],
@@ -104,7 +115,11 @@ def _orden_inyector(args, script_dir):
             raise ValueError(t("multi.sshpass_missing",
                                "la contraseña SSH pide sshpass "
                                "(paquete sshpass) o usa clave pública"))
-        ssh = [sshpass, "-e"] + ssh
+        # BatchMode SÍ: sin contraseña; con sshpass NO, porque BatchMode
+        # deshabilita el prompt de password que sshpass responde y ssh
+        # sale siempre con rc 255
+        ssh = [sshpass, "-e", "ssh", "-o", "ConnectTimeout=8",
+               args.remoto, remoto[0]]
     return ssh, None, t("multi.injector.remote", "dispositivo remoto {host}",
                         host=args.remoto)
 
@@ -166,8 +181,7 @@ def wifi_multi(args, seco=False):
     carpeta = Path.home() / "capturas_wifi"
     carpeta.mkdir(exist_ok=True)
     base = carpeta / f"wifi-multi_{time.strftime('%Y%m%d-%H%M%S')}"
-    (base.parent / (base.name + ".pcap")).touch()  # t=0: existe = arrancó
-    pcap = base.parent / (base.name + "-01.pcap")
+    (base.parent / (base.name + "-01.cap")).touch()  # t=0: existe = arrancó
     csv = base.parent / (base.name + "-01.csv")
     destino = base.parent / (base.name + ".22000")
     print("ARTEFACTO=" + str(destino))
@@ -233,13 +247,13 @@ def wifi_multi(args, seco=False):
             hasta = min(time.monotonic() + args.intervalo, fin)
             while time.monotonic() < hasta and not _interrumpido:
                 time.sleep(1)
-                if _handshake(pcap, conversor, destino):
+                if _handshake(base, conversor, destino):
                     exito = True
                     break
             if exito or _interrumpido:
                 break
         if not exito:
-            exito = _handshake(pcap, conversor, destino)
+            exito = _handshake(base, conversor, destino)
     finally:
         signal.signal(signal.SIGINT, anterior_int)
         signal.signal(signal.SIGTERM, anterior_term)
@@ -253,16 +267,17 @@ def wifi_multi(args, seco=False):
                 os.killpg(cazador.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
-        _handshake(pcap, conversor, destino)  # vuelco final (fsync de airodump)
+        _handshake(base, conversor, destino)  # vuelco final (fsync de airodump)
+    real = _captura_real(base) or Path(str(base) + "-01.cap")
     if exito:
         print(t("multi.handshake_captured",
-                "handshake capturado: {artefacto} (pcap en {pcap}); "
+                "handshake capturado: {artefacto} (captura en {pcap}); "
                 "crack con --tipo wifi",
-                artefacto=destino, pcap=pcap))
+                artefacto=destino, pcap=real))
         return 0
     if _interrumpido:
         print(t("multi.interrupted",
-                "interrumpido; captura parcial en {pcap}", pcap=pcap))
+                "interrumpido; captura parcial en {pcap}", pcap=real))
         return 130
     print(t("multi.no_handshake",
             "sin handshake tras {n} deauth en {s}s: inconcluyente "
