@@ -357,6 +357,10 @@ class ExtraTests(unittest.TestCase):
                 break
         if not dev or shutil.which("script") is None:
             self.skipTest("sin ruta por defecto o sin `script`")
+        driver = ""
+        enlace = Path(f"/sys/class/net/{dev}/device/driver")
+        if enlace.exists():
+            driver = enlace.resolve().name
         with tempfile.TemporaryDirectory() as estado:
             entorno = dict(os.environ, AUDITOR_IDIOMA="es", XDG_STATE_HOME=estado, AUDITORIA_DIR=estado,
                            AUDITOR_MON_BASE=dev, AUDITOR_MON_SYSTEMD="0")
@@ -366,6 +370,13 @@ class ExtraTests(unittest.TestCase):
                  "/dev/null"],
                 stdin=subprocess.DEVNULL, capture_output=True, text=True,
                 timeout=40, env=entorno)
+        if driver in {"xradio_wlan", "xr819", "8188eu", "8188es", "8192eu",
+                      "8821cu", "88x2bu", "bcmdhd"}:
+            # radio notoriamente volátil (XR819 & co.): el guard debe negarse
+            # ANTES de desasarse — lanzar aquí ha matado placas enteras
+            self.assertEqual(proceso.returncode, 2, proceso.stdout[-800:])
+            self.assertIn("notoriamente inestable", proceso.stdout + proceso.stderr)
+            return
         self.assertEqual(proceso.returncode, 0, proceso.stdout[-800:])
         self.assertIn("salgo del menú", proceso.stdout + proceso.stderr)
         # el runner se desasó y fallará sin root; deja el log y se limpia
