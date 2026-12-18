@@ -794,11 +794,15 @@ class ExtraTests(unittest.TestCase):
             )
             self.assertEqual(proceso.returncode, 2, mal)
             self.assertIn("IPv4", proceso.stderr)
-        # sin permisos y sin dry-run debe exigir sudo
+        # sin permisos y sin dry-run debe exigir sudo; bajo root el flujo no
+        # existe (la ejecución real arrancaría y se quedaría pidiendo acción
+        # por un stdin que aquí no existe)
+        if os.geteuid() == 0:
+            self.skipTest("root no necesita sudo: el flujo no aplica")
         proceso = subprocess.run(
             ["bash", str(AUDITOR), "--modo", "mitm", "--interfaz", "wlan0",
              "--objetivo", "192.168.1.10", "--gateway", "192.168.1.1"],
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
         )
         self.assertNotEqual(proceso.returncode, 0)
         self.assertIn("sudo", proceso.stderr + proceso.stdout)
@@ -999,6 +1003,11 @@ class ExtraTests(unittest.TestCase):
             cap.write_bytes(b"dlt")
             elegida = Path(td) / "captura_nueva.cap"
             elegida.write_bytes(b"pcap")
+            # mtimes claramente distintos: con timestamps gemelos el orden de
+            # la lista de navegación es arbitrario en algunas placas y «1»
+            # dejaba de señalar la captura nueva
+            ahora = os.stat(elegida).st_mtime
+            os.utime(cap, (ahora - 3600, ahora - 3600))
             # XDG_STATE_HOME/AUDITORIA_DIR aislados: sin aislar, un objetivo
             # guardado en la máquina cambia el flujo del menú y la navegación
             # acaba en el fichero equivocado
