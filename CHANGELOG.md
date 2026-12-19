@@ -3,6 +3,27 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.45.0] - 2026-12-19
+### Añadido (familia Bluetooth/BLE ampliable a 4 modos)
+- `bt-audit`: auditoría LOCAL sin emitir radio — versiones BlueZ/kernel
+  contra tabla de CVEs anclada a fuentes (familia AVRCP/OBEX/PBAP sin
+  parche upstream en BlueZ ≤5.82, CVE-2023-51596/50230/50229/44431/51580/
+  51589/51592/51594/45866), mitigación KNOB/BLUFFS (CVE-2019-9506/
+  CVE-2023-24023) según `SecureConnections` en main.conf (BlueZ ≥5.67),
+  BleedingTooth/BlueBorne por versión, descubribilidad, nombre difundido,
+  BD_ADDR pública y lista de emparejados. rc 1 si hay hallazgo relevante.
+- `bt-scan`: inquiry BR/EDR (`hcitool inq`) + escaneo LE acotados con
+  artefacto creado en t=0 y fsync por dispositivo; clasifica direcciones
+  (pública/static-random/resolvable-private) y señala las rastreables.
+- `bt-probe`: sonda activa a UN destino — `sdptool browse` (servicios SDP
+  mapeados a su familia CVE), `hcitool info` (versión LMP y Secure
+  Connections → superficie KNOB/BLUFFS) y `l2ping` ×3.
+- `bt-gatt`: enumeración GATT BLE sin emparejar con tope de operaciones
+  (`gatttool`): nombre, batería, System ID y Device Information legibles
+  «de la calle».
+- Nuevas entradas 10–13 del submenú Otros ataques (OPs 54–57), claves
+  i18n es/en y `test_bluetooth.py` (20 tests con stubs; nada toca radio).
+
 ## [1.44.5] - 2026-12-18
 ### Añadido (deferred mode hardened against fragile drivers)
 - `lanzar_monitor_diferido` now refuses (rc 2, hardware untouched) when the
