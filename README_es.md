@@ -573,7 +573,7 @@ BSSID ni contraseñas reales. `--dry-run` valida el plan sin conectarse al objet
 | `wifi-wps-pin` | `wash` pasivo y hasta 50 intentos con Reaver | Detecta bloqueo o registro WPS; pocos intentos inconclusos no prueban seguridad |
 | `wifi-pmkid` | captura dirigida con `hcxdumptool` y filtro PMKID | sólo algunos AP entregan PMKID; el análisis posterior usa formato `22000` |
 | `wifi-deauth` | `aireplay-ng -0` dirigido al BSSID (y cliente opcional) | desconecta a los clientes para forzar el 4-way handshake; interrumpe el servicio unos segundos |
-| `wifi-multi` | captura con `airodump-ng` en una interfaz mientras otra interfaz local o un equipo remoto por SSH lanzan los deauth | multi-ataque: la captura no cambia de modo ni de canal; el handshake se convierte solo a `22000` |
+| `wifi-multi` | captura con `airodump-ng` en una interfaz mientras otra interfaz local o un equipo remoto por SSH lanzan los deauth | multi-ataque: las listas `--bssid`/`--canal` separadas por comas atacan de uno en uno a varios APs; `--golpes 0` repite las tandas hasta que cierra la ventana de captura (`--segundos`, por objetivo); el handshake se convierte solo a `22000` |
 | `wifi-wps-scan` | `wash -a -j` pasivo 10–1200 s | lista APs con WPS, si anuncian bloqueo y fabricante/modelo (vía WPS o MAC); pasivo, no envía paquetes |
 | `wifi-monitor` | `airmon-ng` (o `ip`/`iw` si no está) sobre una interfaz propia | activa/desactiva modo monitor; `--listar` muestra interfaces y cuál es la de la ruta por defecto; niega activar sobre ésta salvo `--forzar`; al desactivar resucita NetworkManager y reconecta (verifica el modo final: si sigue en monitor sale 3, no afirma éxito); en los modos WiFi de monitor, `--interfaz retrasar` (menú: `retrasar`) activa el monitor solo durante la prueba y restaura + reconecta al terminar, en ciclo desasado que sobrevive a la caída del SSH |
 | `wifi-escanear` | `airodump-ng` 5–1200 s y lista numerada por señal | deja el modo monitor activo y el objetivo (ESSID/BSSID/canal) en memoria; el menú lo reutiliza en todos los prompts |
@@ -650,8 +650,19 @@ que tengas que reconectar manualmente.
 `wifi-deauth` envía de 1 a 200 desautenticaciones (`aireplay-ng -0 N -a BSSID
 [-c CLIENTE]`) a un único AP autorizado: desconecta temporalmente a los
 clientes legítimos y los obliga a rehacer el 4-way handshake, que capturas
-mientras con `airodump-ng` o `hcxdumptool`. Si el kernel rechaza los paquetes
+mientras con `airodump-ng` o `hcxdumptool`. Pasa `--canal` para que el inyector
+se fije en el canal del AP antes de disparar (`iw dev ... set channel`): un
+monitor dejado en otro canal inyecta al vacío. Si el kernel rechaza los paquetes
 ("send failed"), la interfaz no está realmente en modo monitor con inyección.
+
+`wifi-multi` ataca a uno o varios APs: `--bssid`/`--canal` aceptan listas
+separadas por comas (los espacios se ignoran; un único canal se difunde a todos
+los BSSID) y se recorren de uno en uno con el mismo presupuesto por objetivo.
+`--segundos` es la DURACIÓN de captura por objetivo; `--golpes 0` (el valor por
+defecto en el menú guiado) sigue lanzando tandas de `--rafaga` deauth cada
+`--intervalo` segundos hasta que se cierra la ventana, así que el tiempo de
+captura es la única palanca. Al final se imprime el resumen `BSSID=rc` por
+objetivo.
 `wifi-wps-scan` es pasivo: marca cada AP como `sin bloqueo anunciado` (WPS sin bloqueo
 anunciado) o `bloqueado`, y sugiere el comando `wifi-wps-pin` para los
 candidatos. Además añade, cuando está disponible, el fabricante y modelo que

@@ -531,7 +531,7 @@ passwords as test targets. `--dry-run` validates the plan without connecting.
 | `wifi-wps-pin` | passive `wash` and up to 50 Reaver attempts | detects lockout or WPS registration; a few inconclusive attempts do not prove security |
 | `wifi-pmkid` | targeted `hcxdumptool` capture and PMKID filtering | only some APs provide PMKID; later analysis uses `22000` |
 | `wifi-deauth` | `aireplay-ng -0` targeting a BSSID and optional client | disconnects clients to force a 4-way handshake; interrupts service for seconds |
-| `wifi-multi` | `airodump-ng` capture on one interface while a second local interface or a remote host over SSH fires the deauths | multi-attack: the capture never changes mode or channel; the handshake is converted to `22000` automatically |
+| `wifi-multi` | `airodump-ng` capture on one interface while a second local interface or a remote host over SSH fires the deauths | multi-attack: comma-separated `--bssid`/`--canal` lists attack several APs one after another; `--golpes 0` repeats bursts until the per-target capture window (`--segundos`) closes; the handshake is converted to `22000` automatically |
 | `wifi-wps-scan` | passive `wash -a -j` for 10–1200 s | lists WPS APs, advertised lockout and manufacturer/model via WPS or MAC; sends no packets |
 | `wifi-monitor` | `airmon-ng`, or `ip`/`iw` if unavailable, on your own interface | enables/disables monitor mode; `--listar` lists interfaces and the default-route interface, which cannot be enabled without `--forzar`; disabling revives NetworkManager and reconnects, checking the final mode and returning 3 rather than success if still monitor; `--interfaz retrasar` (menu: `retrasar`) enables monitor mode only during the test, then restores/reconnects in a detached cycle surviving SSH loss |
 | `wifi-escanear` | `airodump-ng` for 5–1200 s, numbered by signal strength | leaves monitor mode enabled and remembers ESSID/BSSID/channel for every menu prompt |
@@ -604,9 +604,19 @@ manual reconnection may be needed.
 
 `wifi-deauth` sends 1–200 deauthentications (`aireplay-ng -0 N -a BSSID [-c CLIENTE]`)
 to one authorized AP. This temporarily disconnects legitimate clients, forcing a
-new 4-way handshake for a concurrent `airodump-ng` or `hcxdumptool` capture. A
+new 4-way handshake for a concurrent `airodump-ng` or `hcxdumptool` capture. Pass
+`--canal` so the injector pins the AP's channel before firing (`iw dev ... set
+channel`): a monitor left on another channel injects into thin air. A
 kernel “send failed” means the interface is not actually in injection-capable
 monitor mode.
+
+`wifi-multi` attacks one or more APs: `--bssid`/`--canal` accept comma-separated
+lists (spaces ignored; a single channel is broadcast to every BSSID) and are
+worked through one after another with the same budget per target. `--segundos`
+is the capture DURATION per target; `--golpes 0` (the guided-menu default) keeps
+firing a burst of `--rafaga` deauths every `--intervalo` seconds until the window
+closes, making the capture time the only knob. A per-target `BSSID=rc` summary is
+printed at the end.
 
 `wifi-wps-scan` is passive. It marks APs as `sin bloqueo anunciado` (no advertised
 lockout) or `bloqueado` (locked), and suggests `wifi-wps-pin` for candidates. When
