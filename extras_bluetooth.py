@@ -396,6 +396,19 @@ def bt_scan(args):
     return main_seguro_local(work)
 
 
+def _sondear_con_reintento(cmd, segundos, fallos, intentos=2):
+    # el page hacia clones BR/EDR antiguos (Silicon Wave 1.1) es intermitente
+    # desde adaptadores 5.x: un reintento corto distingue hardware flojo de
+    # destino apagado
+    for n in range(intentos):
+        rc, txt = _run(cmd, segundos)
+        if rc == 0 or not any(f in (txt or '') for f in fallos):
+            return rc, txt
+        if n + 1 < intentos:
+            time.sleep(2)
+    return rc, txt
+
+
 def _parsea_lmp(texto):
     # formatos reales: 'LMP Version: 1.2 (0x2)' (hcitool) y 'LMP version 8'
     m = re.search(r'LMP\s+Version:\s*[\d.]+\s*\((0x[0-9a-f]+)\)', texto, re.I)
@@ -434,7 +447,9 @@ def bt_probe(args):
             nombre = m.group(1).strip()
             print(t('bt.probe.name', 'nombre: {nombre}', nombre=nombre))
         uuids = re.findall(r'UUID\s+.*\((\S+)\)', info or '')
-        rc_i, lmp_txt = _run([_binario('hcitool')] + _prefijo_bt(args) + ['info', mac], 12)
+        rc_i, lmp_txt = _sondear_con_reintento(
+            [_binario('hcitool')] + _prefijo_bt(args) + ['info', mac], 12,
+            ("Can't create connection", 'Input/output error', 'Host is down'))
         lmp, ssp, sc = _parsea_lmp(lmp_txt or '')
         vivo = rc_i == 0 or 'Connection refused' not in (lmp_txt or '')
         if lmp is not None:
@@ -462,17 +477,28 @@ def bt_probe(args):
             superficies.append('HID → CVE-2023-45866')
         for s in superficies:
             print(t('bt.probe.surface', 'superficie: {s}', s=s))
-        rc_p, ping = _run([_binario('l2ping')] + _prefijo_bt(args) + ['-c', '3', mac], 20)
+        rc_p, ping = _sondear_con_reintento(
+            [_binario('l2ping')] + _prefijo_bt(args) + ['-c', '3', mac], 20,
+            ("Can't connect", 'Host is down', 'No route to host'))
         m = re.search(r'(\d+(?:\.\d+)?)\s*ms', ping or '')
         if rc_p == 0:
             print(t('bt.probe.ping', 'l2ping OK (RTT ~{rtt} ms)', rtt=m.group(1) if m else '?'))
         else:
             print(t('bt.probe.no_ping', 'l2ping sin respuesta'))
         if lmp is None and not servicios and rc_p != 0:
-            print(t('bt.probe.unreachable', '{mac} no respondió a ninguna sonda', mac=mac))
             if 'Operation not permitted' in (lmp_txt or '') + (ping or ''):
                 print(t('bt.probe.need_root', 'bluetoothd reserva las conexiones ACL '
                       'para root: repite la sonda con sudo'))
+                return 1
+            # clones BR/EDR antiguos pagean de forma intermitente: distinguir
+            # «existe pero no acepta conexión» de «no está»
+            _, inq = _run([_binario('hcitool')] + _prefijo_bt(args) + ['inq'], 15)
+            if mac in (inq or '').upper():
+                print(t('bt.probe.visible_no_page', '{mac} es visible por inquiry '
+                      'pero no acepta la conexión (clase de inestabilidad típica de '
+                      'clones BR/EDR antiguos)', mac=mac))
+                return 3
+            print(t('bt.probe.unreachable', '{mac} no respondió a ninguna sonda', mac=mac))
             return 1
         return 0
     return main_seguro_local(work)

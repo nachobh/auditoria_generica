@@ -433,6 +433,7 @@
   "bt.probe.services": "servicios SDP: {lista}",
   "bt.probe.surface": "superficie: {s}",
   "bt.probe.unreachable": "{mac} no respondió a ninguna sonda",
+  "bt.probe.visible_no_page": "{mac} es visible por inquiry pero no acepta la conexión (clase de inestabilidad típica de clones BR/EDR antiguos)",
   "bt.scan.bad_seconds": "--segundos debe estar entre 5 y 300",
   "bt.scan.done": "{n} dispositivos ({p} con dirección pública rastreable): {ruta}",
   "bt.scan.plan": "{n}s de inquiry BR/EDR (hcitool) + escaneo LE (bluetoothctl); lista incremental con fsync por dispositivo y clasificación de dirección",

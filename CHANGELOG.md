@@ -23,6 +23,12 @@ versionado según [SemVer](https://semver.org/lang/es/).
 - `bt-probe` detecta `Operation not permitted` (bluetoothd reserva las
   conexiones ACL para root) y sugiere repetir con sudo en vez de dejar un
   «no respondió» a secas.
+- `bt-probe` reintenta una vez los pasos que conectan (page hacia clones
+  BR/EDR antiguos es intermitente desde adaptadores 5.x) y, si todo falla,
+  hace un inquiry de 15 s: si el destino aparece, el veredicto es «visible
+  por inquiry pero no acepta la conexión» (rc 3) en vez del «no respondió»
+  (rc 1) — probado con un Silicon Wave SOC2000 (0c10:0000, LMP 1.1) cuyo RF
+  alterna ventanas viva/muda.
 - `bt-audit` marca adaptadores LMP < 2.1+EDR (probado: hci1 BCM2035 →
   «sin SSP ni Secure Connections, era BlueBorne/CVE-2017-8291»).
 

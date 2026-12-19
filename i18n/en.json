@@ -433,6 +433,7 @@
   "bt.probe.services": "SDP services: {lista}",
   "bt.probe.surface": "surface: {s}",
   "bt.probe.unreachable": "{mac} answered no probe",
+  "bt.probe.visible_no_page": "{mac} is visible via inquiry but refuses the connection (the flakiness class typical of old BR/EDR clones)",
   "bt.scan.bad_seconds": "--segundos must be between 5 and 300",
   "bt.scan.done": "{n} devices ({p} with public trackable address): {ruta}",
   "bt.scan.plan": "{n}s of BR/EDR inquiry (hcitool) + LE scan (bluetoothctl); incremental list with fsync per device and address classification",
