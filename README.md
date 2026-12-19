@@ -213,7 +213,12 @@ Bluetooth family is completed by `bt-audit` (local CVE-table check with no radio
 unpatched AVRCP/OBEX/PBAP, KNOB/BLUFFS via `SecureConnections`,
 BleedingTooth/BlueBorne by version), `bt-scan` (BR/EDR+LE list with address
 types) and `bt-probe`/`bt-gatt` (active probes at one target: SDP services,
-LMP/Secure Connections and what GATT leaks without pairing). Each
+LMP/Secure Connections and what GATT leaks without pairing). Every Bluetooth
+mode accepts `--hci hciN` to pick the adapter (default: the system default) and
+`bt-audit` audits every detected controller, not just the default one.
+`bt-probe` tells flaky old BR/EDR devices from absent ones: it retries short
+pages after the inquiry sweep, so rc 3 means *visible but not connectable*
+(old or flaky hardware) while rc 1 means *not there*. Each
 operation returns to its previous submenu, not the main menu.
 
 **Remembered target.** `Target scanning → Scan and select` scans the environment,
@@ -546,9 +551,9 @@ passwords as test targets. `--dry-run` validates the plan without connecting.
 | `wifi-krack` | local wpa_supplicant/hostapd versions against 2.7 | passive client-side KRACK/FragAttacks check; active client attacks are outside scope |
 | `wps-pins` | `wordlists/wps_pins_fabricante.txt` with Reaver | default manufacturer PINs, bounded by `--limite-intentos` |
 | `ble-recon` | bounded bluetoothctl scan | BLE/BR-EDR discovery (wearables, locks, sensors) |
-| `bt-audit` | BlueZ/kernel versions + main.conf + adapter state vs CVE table | local check, no radio: unpatched AVRCP/OBEX/PBAP family, KNOB/BLUFFS (SecureConnections), BleedingTooth, BlueBorne, discoverability, paired list |
+| `bt-audit` | BlueZ/kernel versions + main.conf + adapter state vs CVE table | audits every detected controller; local check, no radio: unpatched AVRCP/OBEX/PBAP family, KNOB/BLUFFS (SecureConnections), BleedingTooth, BlueBorne, discoverability, paired list |
 | `bt-scan` | bounded `hcitool inq` + `bluetoothctl scan le` | incremental list with fsync per device and address classification (public = tracking fingerprint) |
-| `bt-probe` | `sdptool browse` + `hcitool info` + `l2ping` at ONE target | exposed SDP services mapped to CVEs, LMP version and Secure Connections (KNOB/BLUFFS surface); active probe |
+| `bt-probe` | `sdptool browse` + `hcitool info` + `l2ping` at ONE target, page retries included | exposed SDP services mapped to CVEs, LMP version and Secure Connections (KNOB/BLUFFS surface); rc 3 = visible but not connectable (flaky old BR/EDR), rc 1 = absent; active probe |
 | `bt-gatt` | `gatttool` without pairing, operation cap | what a passing BLE leaks: name, battery, firmware, manufacturer |
 | `sdr-check` | lsusb RTL2832U + rtl_test | checks SDR hardware/tools; without a dongle this family does not apply |
 | `mitm-arp` | `bettercap` ARP poisoning, 10–3600 s | redirects target traffic through this machine; disrupts the LAN and is visible to users |

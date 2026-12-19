@@ -230,7 +230,13 @@ radio: AVRCP/OBEX/PBAP sin parche en BlueZ, KNOB/BLUFFS según
 `SecureConnections`, BleedingTooth/BlueBorne por versión), `bt-scan` (lista
 BR/EDR+LE con tipos de dirección), `bt-probe` y `bt-gatt` (sondas activas a
 un destino: servicios SDP, LMP/Secure Connections y qué se lee por GATT sin
-emparejar; avisan antes de nada ofensivo porque emiten hacia el objetivo). Tras cada operación se vuelve al submenú anterior, no al
+emparejar; avisan antes de nada ofensivo porque emiten hacia el objetivo).
+Todos los modos Bluetooth aceptan `--hci hciN` para elegir el adaptador (por
+defecto, el del sistema) y `bt-audit` audita TODOS los controladores
+detectados, no solo el primero. `bt-probe` distingue hardware BR/EDR antiguo e
+intermitente de un destino ausente: reintenta páginas cortas tras el barrido de
+inquiry, así que rc 3 significa *visible pero no conectable* y rc 1 *no está
+ahí*. Tras cada operación se vuelve al submenú anterior, no al
 menú principal.
 
 **Objetivo en memoria.** `Escaneo de objetivos → Escanear y elegir` barre el
@@ -588,9 +594,9 @@ BSSID ni contraseñas reales. `--dry-run` valida el plan sin conectarse al objet
 | `wifi-krack` | versiones locales de wpa_supplicant/hostapd vs 2.7 | comprobación pasiva lado cliente de KRACK/FragAttacks; la prueba activa ataca clientes y es fuera de ámbito |
 | `wps-pins` | diccionario `wordlists/wps_pins_fabricante.txt` con Reaver | PINes por defecto de fabricante, acotado por `--limite-intentos` |
 | `ble-recon` | bluetoothctl scan acotado | descubrimiento BLE/BR-EDR (wearables, cerraduras, sensores) |
-| `bt-audit` | versiones BlueZ/kernel + main.conf + estado del adaptador vs tabla de CVEs | comprobación local sin emitir radio: familia AVRCP/OBEX/PBAP sin parche, KNOB/BLUFFS (SecureConnections), BleedingTooth, BlueBorne, descubribilidad, emparejados |
+| `bt-audit` | versiones BlueZ/kernel + main.conf + estado del adaptador vs tabla de CVEs | audita TODOS los controladores detectados; comprobación local sin emitir radio: familia AVRCP/OBEX/PBAP sin parche, KNOB/BLUFFS (SecureConnections), BleedingTooth, BlueBorne, descubribilidad, emparejados |
 | `bt-scan` | `hcitool inq` + `bluetoothctl scan le` acotados | lista incremental con fsync por dispositivo y clasificación de dirección (pública = huella de rastreo) |
-| `bt-probe` | `sdptool browse` + `hcitool info` + `l2ping` a UN destino | servicios SDP expuestos mapeados a CVEs, versión LMP y Secure Connections (superficie KNOB/BLUFFS); sonda activa |
+| `bt-probe` | `sdptool browse` + `hcitool info` + `l2ping` a UN destino, con reintentos de page | servicios SDP expuestos mapeados a CVEs, versión LMP y Secure Connections (superficie KNOB/BLUFFS); rc 3 = visible pero no conectable (BR/EDR antiguo intermitente), rc 1 = ausente; sonda activa |
 | `bt-gatt` | `gatttool` sin emparejar, tope de operaciones | qué se lee de un BLE «de la calle»: nombre, batería, firmware, fabricante |
 | `sdr-check` | lsusb RTL2832U + rtl_test | comprueba hardware/herramientas SDR; sin dongle la familia no aplica |
 | `mitm-arp` | envenenamiento ARP con `bettercap` (10–3600 s) | redirige el tráfico del objetivo por esta máquina; interrumpe la LAN y es visible para sus usuarios |
