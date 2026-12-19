@@ -13,6 +13,19 @@ versionado según [SemVer](https://semver.org/lang/es/).
   adaptador concreto (`-i` a bluetoothctl/hcitool/l2ping/gatttool) y dejar
   el principal tranquilo.
 
+### Arreglado (sondas reales contra hardware real, verificado con pincho BCM2035)
+- `bluetoothctl` 5.82 no admite `-i` ni dos comandos por invocación: con
+  `--hci` se abre ahora una sesión por stdin que hace `select <MAC>` (el
+  `select hciN` por índice lo responde «not available»; la MAC se resuelve
+  por sysfs y, si el sysfs no la expone, con `bluetoothctl show hciN`).
+- `hcitool info` imprime `LMP Version: 1.2 (0x2)`, no `LMP version 2`: el
+  parser acepta ambos formatos (el número entre paréntesis es el raw).
+- `bt-probe` detecta `Operation not permitted` (bluetoothd reserva las
+  conexiones ACL para root) y sugiere repetir con sudo en vez de dejar un
+  «no respondió» a secas.
+- `bt-audit` marca adaptadores LMP < 2.1+EDR (probado: hci1 BCM2035 →
+  «sin SSP ni Secure Connections, era BlueBorne/CVE-2017-8291»).
+
 ## [1.45.0] - 2026-12-19
 ### Añadido (familia Bluetooth/BLE ampliable a 4 modos)
 - `bt-audit`: auditoría LOCAL sin emitir radio — versiones BlueZ/kernel

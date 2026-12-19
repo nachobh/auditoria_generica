@@ -271,6 +271,13 @@ class Tipos(unittest.TestCase):
         self.assertEqual((lmp, ssp, sc), (8, True, True))
         lmp, ssp, sc = bt._parsea_lmp("nada")
         self.assertEqual((lmp, ssp, sc), (None, False, False))
+        lmp, ssp, sc = bt._parsea_lmp(
+            "LMP Version: 1.2 (0x2) LMP Subversion: 0x309\n"
+            "Features: 0xff 0xfe 0x0d 0x38\n")
+        self.assertEqual((lmp, ssp, sc), (2, False, False))
+        lmp, ssp, sc = bt._parsea_lmp(
+            "LMP Version: 11.0 (0xb)\n\t\t<Secure Connections>\n")
+        self.assertEqual((lmp, ssp, sc), (11, True, True))
 
 
 class Despacho(unittest.TestCase):

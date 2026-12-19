@@ -72,8 +72,38 @@ def _if_arg(args):
 
 
 def _prefijo_bt(args):
+    # -i lo entienden hcitool, l2ping y gatttool (no bluetoothctl 5.82)
     hci = _if_arg(args)
     return ['-i', hci] if hci else []
+
+
+def _bt_run(args, cmd, segundos):
+    # bluetoothctl 5.82 no admite -i ni varios comandos por invocación:
+    # sin --hci se pasa el comando por argv; con --hci se abre una sesión
+    # por stdin que primero hace select hciN.
+    bt = _binario('bluetoothctl')
+    hci = _if_arg(args)
+    if not hci:
+        return _run([bt] + cmd, segundos)
+    if re.match(r'^hci\d+$', hci):
+        # el sysfs puede no exponer address (rfkill anidado): fallback por
+        # bluetoothctl show hciN, que siempre imprime Address
+        try:
+            with open('/sys/class/bluetooth/%s/address' % hci) as f:
+                hci = f.read().strip().upper() or hci
+        except OSError:
+            _, show = _run([_binario('bluetoothctl'), 'show', hci], 10)
+            m = re.search(r'Address:\s*([0-9A-F:]{17})', show or '', re.I)
+            if m:
+                hci = m.group(1).upper()
+    try:
+        p = subprocess.run([bt], input='select %s\n%s\n' % (hci, ' '.join(cmd)),
+                           capture_output=True, text=True, timeout=segundos)
+        return p.returncode, (p.stdout or '') + (p.stderr or '')
+    except subprocess.TimeoutExpired:
+        return 124, ''
+    except OSError as e:
+        raise ValueError(str(e))
 
 
 def _adaptador():
@@ -142,7 +172,7 @@ def _mostrar(hci=None):
     ruta = _binario('bluetoothctl')
     if not ruta:
         return ''
-    cmd = [ruta] + (['-i', hci] if hci else []) + ['show']
+    cmd = [ruta, 'show'] + ([hci] if hci else [])
     _, salida = _run(cmd, 10)
     return salida or ''
 
@@ -348,9 +378,8 @@ def bt_scan(args):
                 vistos.setdefault(mac, ('publica', ''))
             vuelca()
             resto = max(2, int(fin - time.monotonic()))
-            bt = _binario('bluetoothctl')
-            _run([bt] + _prefijo_bt(args) + ['--timeout', str(resto), 'scan', 'le'], resto + 5)
-            rc, salida = _run([bt] + _prefijo_bt(args) + ['devices'], 10)
+            _bt_run(args, ['--timeout', str(resto), 'scan', 'le'], resto + 5)
+            rc, salida = _bt_run(args, ['devices'], 10)
             for m in re.finditer(r'([0-9A-Fa-f:]{17})\s+(.*)', salida or ''):
                 mac = m.group(1).upper()
                 vistos[mac] = (_tipo_direccion(mac), m.group(2).strip())
@@ -368,8 +397,13 @@ def bt_scan(args):
 
 
 def _parsea_lmp(texto):
-    m = re.search(r'LMP version\s+(\d+)', texto)
-    lmp = int(m.group(1)) if m else None
+    # formatos reales: 'LMP Version: 1.2 (0x2)' (hcitool) y 'LMP version 8'
+    m = re.search(r'LMP\s+Version:\s*[\d.]+\s*\((0x[0-9a-f]+)\)', texto, re.I)
+    if m:
+        lmp = int(m.group(1), 16)
+    else:
+        m = re.search(r'LMP\s+version\s+(\d+)', texto, re.I)
+        lmp = int(m.group(1)) if m else None
     sc = 'Secure Connections' in texto
     ssp = lmp is not None and lmp >= 4
     return lmp, ssp, sc
@@ -393,8 +427,7 @@ def bt_probe(args):
         if not _adaptador():
             print(t('bt.no_adapter', 'Sin adaptador Bluetooth visible: ¿apagado por rfkill?'))
             return 2
-        bt = _binario('bluetoothctl')
-        rc, info = _run([bt] + _prefijo_bt(args) + ['info', mac], 15)
+        rc, info = _bt_run(args, ['info', mac], 15)
         nombre = ''
         m = re.search(r'^\s*Name:\s*(.+)$', info or '', re.M)
         if m:
@@ -437,6 +470,9 @@ def bt_probe(args):
             print(t('bt.probe.no_ping', 'l2ping sin respuesta'))
         if lmp is None and not servicios and rc_p != 0:
             print(t('bt.probe.unreachable', '{mac} no respondió a ninguna sonda', mac=mac))
+            if 'Operation not permitted' in (lmp_txt or '') + (ping or ''):
+                print(t('bt.probe.need_root', 'bluetoothd reserva las conexiones ACL '
+                      'para root: repite la sonda con sudo'))
             return 1
         return 0
     return main_seguro_local(work)

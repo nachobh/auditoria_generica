@@ -426,6 +426,7 @@
   "bt.probe.lmp": "LMP {num} (Bluetooth {ver}) · SSP {ssp} · Secure Connections {sc}",
   "bt.probe.missing": "falta {tool} (paquete bluez)",
   "bt.probe.name": "nombre: {nombre}",
+  "bt.probe.need_root": "bluetoothd reserva las conexiones ACL para root: repite la sonda con sudo",
   "bt.probe.no_ping": "l2ping sin respuesta",
   "bt.probe.ping": "l2ping OK (RTT ~{rtt} ms)",
   "bt.probe.plan": "sondas activas a {mac}: bluetoothctl info, sdptool browse (servicios expuestos), hcitool info (LMP/Secure Connections) y l2ping ×3; ~40 s máximo",
