@@ -42,7 +42,9 @@ class Audit(unittest.TestCase):
              patch.object(bt, "_version_kernel", lambda: kernel), \
              patch.object(bt, "_main_conf", lambda: conf), \
              patch.object(bt, "_obex_vivo", lambda: False), \
-             patch.object(bt, "_mostrar", lambda: mostrar), \
+             patch.object(bt, "_controladores", lambda: ["hci0"]), \
+             patch.object(bt, "_hciconfig", lambda hci: "LMP Version 5.4 (0xd)"), \
+             patch.object(bt, "_mostrar", lambda hci=None: mostrar), \
              patch.object(bt, "_emparejados", lambda: emparejados):
             with redirect_stdout(out):
                 rc = bt.bt_audit(_args(dry_run=False))
@@ -75,6 +77,23 @@ class Audit(unittest.TestCase):
         rc, texto = self._run({}, "  Name: x\n  Discoverable: yes\n  Pairable: yes\n")
         self.assertEqual(rc, 1)
         self.assertIn("descubrible", texto.lower())
+
+    def test_pincho_lmp_viejo_es_hallazgo(self):
+        out = io.StringIO()
+        with patch.object(bt, "_binario", lambda n: "/usr/bin/bluetoothctl"), \
+             patch.object(bt, "_version_bluez", lambda: (5, 82)), \
+             patch.object(bt, "_version_kernel", lambda: (7, 1)), \
+             patch.object(bt, "_main_conf", lambda: {"SecureConnections": "true"}), \
+             patch.object(bt, "_obex_vivo", lambda: False), \
+             patch.object(bt, "_controladores", lambda: ["hci0", "hci1"]), \
+             patch.object(bt, "_hciconfig",
+                          lambda hci: "LMP Version 1.2 (0x2)" if hci == "hci1" else "LMP Version 5.4"), \
+             patch.object(bt, "_mostrar", lambda hci=None: "  Name: x\n"), \
+             patch.object(bt, "_emparejados", lambda: []):
+            with redirect_stdout(out):
+                rc = bt.bt_audit(_args(dry_run=False))
+        self.assertEqual(rc, 1)
+        self.assertIn("hci1", out.getvalue())
 
     def test_sin_bluetoothctl_es_2(self):
         with patch.object(bt, "_binario", lambda n: None):

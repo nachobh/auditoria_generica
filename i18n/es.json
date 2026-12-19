@@ -392,6 +392,7 @@
   "bt.audit.name": "el nombre «{nombre}» se difunde al entorno (identifica persona/equipo)",
   "bt.audit.name_title": "nombre",
   "bt.audit.no_version": "no se pudo leer la versión de bluetoothctl",
+  "bt.audit.old_lmp": "adaptador {hci} con LMP {lmp}: anterior a 2.1+EDR, sin SSP ni Secure Connections (era BlueBorne/CVE-2017-8291 en chips Broadcom de su generación); sin BLE",
   "bt.audit.pairable": "admite emparejamientos nuevos ahora",
   "bt.audit.paired": "{n} dispositivos emparejados (superficie de reconexión; revisa los que ya no uses): {lista}",
   "bt.audit.paired_title": "emparejados",

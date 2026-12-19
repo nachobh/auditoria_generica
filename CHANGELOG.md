@@ -3,6 +3,16 @@
 Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
 versionado según [SemVer](https://semver.org/lang/es/).
 
+## [1.45.1] - 2026-12-19
+### Añadido (segundo adaptador Bluetooth)
+- `bt-audit` enumera TODOS los controladores (`/sys/class/bluetooth/hci*`) y
+  marca como hallazgo MEDIA los adaptadores con LMP < 2.1+EDR (sin SSP ni
+  Secure Connections; era BlueBorne/CVE-2017-8291 en Broadcom de esa
+  generación, sin BLE) — p. ej. un pincho BCM2035 USB.
+- `bt-scan`, `bt-probe` y `bt-gatt` aceptan `--hci hciN` para usar un
+  adaptador concreto (`-i` a bluetoothctl/hcitool/l2ping/gatttool) y dejar
+  el principal tranquilo.
+
 ## [1.45.0] - 2026-12-19
 ### Añadido (familia Bluetooth/BLE ampliable a 4 modos)
 - `bt-audit`: auditoría LOCAL sin emitir radio — versiones BlueZ/kernel

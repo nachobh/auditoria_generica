@@ -66,6 +66,16 @@ def _run(cmd, segundos=20, env=None):
         raise ValueError(str(e))
 
 
+def _if_arg(args):
+    # None = adaptador por defecto; 'hciN' fuerza uno concreto
+    return getattr(args, 'hci', None) or None
+
+
+def _prefijo_bt(args):
+    hci = _if_arg(args)
+    return ['-i', hci] if hci else []
+
+
 def _adaptador():
     return os.path.isdir('/sys/class/bluetooth') and any(
         re.match(r'^hci\d+$', d) for d in os.listdir('/sys/class/bluetooth'))
@@ -105,11 +115,35 @@ def _main_conf():
     return claves
 
 
-def _mostrar():
+def _controladores():
+    try:
+        return sorted(d for d in os.listdir('/sys/class/bluetooth')
+                      if re.match(r'^hci\d+$', d))
+    except OSError:
+        return []
+
+
+def _hciconfig(hci):
+    ruta = _binario('hciconfig')
+    if not ruta or not hci:
+        return ''
+    _, salida = _run([ruta, '-a', hci], 10)
+    return salida or ''
+
+
+def _flags_adaptador(mostrar, hallazgo):
+    if re.search(r'^\s*Discoverable:\s*yes', mostrar, re.M | re.I):
+        hallazgo('MEDIA', t('bt.audit.discoverable_title', 'descubrible'),
+                 t('bt.audit.discoverable', 'el adaptador es descubrible ahora: '
+                   'cualquiera en rango te ve y puede intentar emparejar'))
+
+
+def _mostrar(hci=None):
     ruta = _binario('bluetoothctl')
     if not ruta:
         return ''
-    _, salida = _run([ruta, 'show'], 10)
+    cmd = [ruta] + (['-i', hci] if hci else []) + ['show']
+    _, salida = _run(cmd, 10)
     return salida or ''
 
 
@@ -191,13 +225,27 @@ def bt_audit(args):
             critica = hallazgo('ALTA', 'BlueBorne', t('bt.audit.blueborne',
                    'BlueZ {azul} <= 5.46 incluye el SDP server vulnerable '
                    '(CVE-2017-1000250)', azul='%d.%d' % azul)) or critica
-        # Estado del adaptador.
-        mostrar = _mostrar()
-        if re.search(r'^\s*Discoverable:\s*yes', mostrar, re.M | re.I):
-            critica = hallazgo('MEDIA', t('bt.audit.discoverable_title', 'descubrible'),
-                               t('bt.audit.discoverable', 'el adaptador es descubrible '
-                                 'ahora: cualquiera en rango te ve y puede intentar '
-                                 'emparejar')) or critica
+        # Estado de TODOS los adaptadores (un pincho antiguo puede ser
+        # superficie propia: LMP viejo sin Secure Connections).
+        controladores = _controladores()
+        for hci in controladores:
+            if len(controladores) > 1:
+                print('--- %s' % hci)
+            mostrar = _mostrar(hci)
+            _flags_adaptador(mostrar, hallazgo)
+            hcinfo = _hciconfig(hci)
+            m = re.search(r'LMP Version:\s*([\d.]+)', hcinfo)
+            if m:
+                try:
+                    mayor = int(m.group(1).split('.')[0])
+                except ValueError:
+                    mayor = 99
+                if mayor < 4:
+                    critica = hallazgo('MEDIA', '%s LMP' % hci, t(
+                        'bt.audit.old_lmp', 'adaptador {hci} con LMP {lmp}: anterior a '
+                        '2.1+EDR, sin SSP ni Secure Connections (era BlueBorne/'
+                        'CVE-2017-8291 en chips Broadcom de su generación); sin BLE',
+                        hci=hci, lmp=m.group(1))) or critica
         if re.search(r'^\s*Pairable:\s*yes', mostrar, re.M | re.I):
             hallazgo('INFO', 'pairable', t('bt.audit.pairable',
                      'admite emparejamientos nuevos ahora'))
@@ -294,15 +342,15 @@ def bt_scan(args):
         fin = time.monotonic() + segundos
         try:
             hcitool = _binario('hcitool')
-            rc, salida = _run([hcitool, 'inq'], min(segundos, 15))
+            rc, salida = _run([hcitool] + _prefijo_bt(args) + ['inq'], min(segundos, 15))
             for m in re.finditer(r'([0-9A-Fa-f:]{17})', salida or ''):
                 mac = m.group(1).upper()
                 vistos.setdefault(mac, ('publica', ''))
             vuelca()
             resto = max(2, int(fin - time.monotonic()))
             bt = _binario('bluetoothctl')
-            _run([bt, '--timeout', str(resto), 'scan', 'le'], resto + 5)
-            rc, salida = _run([bt, 'devices'], 10)
+            _run([bt] + _prefijo_bt(args) + ['--timeout', str(resto), 'scan', 'le'], resto + 5)
+            rc, salida = _run([bt] + _prefijo_bt(args) + ['devices'], 10)
             for m in re.finditer(r'([0-9A-Fa-f:]{17})\s+(.*)', salida or ''):
                 mac = m.group(1).upper()
                 vistos[mac] = (_tipo_direccion(mac), m.group(2).strip())
@@ -346,14 +394,14 @@ def bt_probe(args):
             print(t('bt.no_adapter', 'Sin adaptador Bluetooth visible: ¿apagado por rfkill?'))
             return 2
         bt = _binario('bluetoothctl')
-        rc, info = _run([bt, 'info', mac], 15)
+        rc, info = _run([bt] + _prefijo_bt(args) + ['info', mac], 15)
         nombre = ''
         m = re.search(r'^\s*Name:\s*(.+)$', info or '', re.M)
         if m:
             nombre = m.group(1).strip()
             print(t('bt.probe.name', 'nombre: {nombre}', nombre=nombre))
         uuids = re.findall(r'UUID\s+.*\((\S+)\)', info or '')
-        rc_i, lmp_txt = _run([_binario('hcitool'), 'info', mac], 12)
+        rc_i, lmp_txt = _run([_binario('hcitool')] + _prefijo_bt(args) + ['info', mac], 12)
         lmp, ssp, sc = _parsea_lmp(lmp_txt or '')
         vivo = rc_i == 0 or 'Connection refused' not in (lmp_txt or '')
         if lmp is not None:
@@ -381,7 +429,7 @@ def bt_probe(args):
             superficies.append('HID → CVE-2023-45866')
         for s in superficies:
             print(t('bt.probe.surface', 'superficie: {s}', s=s))
-        rc_p, ping = _run([_binario('l2ping'), '-c', '3', mac], 20)
+        rc_p, ping = _run([_binario('l2ping')] + _prefijo_bt(args) + ['-c', '3', mac], 20)
         m = re.search(r'(\d+(?:\.\d+)?)\s*ms', ping or '')
         if rc_p == 0:
             print(t('bt.probe.ping', 'l2ping OK (RTT ~{rtt} ms)', rtt=m.group(1) if m else '?'))
@@ -422,7 +470,7 @@ def bt_gatt(args):
         if not _adaptador():
             print(t('bt.no_adapter', 'Sin adaptador Bluetooth visible: ¿apagado por rfkill?'))
             return 2
-        rc, prim = _run([gt, '-b', mac, '-t', 'le', '--primary'], 25)
+        rc, prim = _run([gt] + _prefijo_bt(args) + ['-b', mac, '-t', 'le', '--primary'], 25)
         servicios = re.findall(r'handle\s+(0x[0-9a-f]{4})\s*-\s*handle\s+(0x[0-9a-f]{4})\s+uuid\s+(\S+)',
                                prim or '')
         if rc == 124 or not servicios:
@@ -439,7 +487,7 @@ def bt_gatt(args):
                 continue
             if leidos >= max_ops:
                 break
-            rc, chars = _run([gt, '-b', mac, '-t', 'le', '--secondary',
+            rc, chars = _run([gt] + _prefijo_bt(args) + ['-b', mac, '-t', 'le', '--secondary',
                               '--start', ini, '--end', fin], 25)
             leidos += 1
             for h_ini, h_fin, cuuid in re.findall(
@@ -447,7 +495,8 @@ def bt_gatt(args):
                     chars or ''):
                 corto = cuuid[4:8].lower()
                 if corto in GATT_NOMBRES and leidos < max_ops:
-                    rc2, val = _run([gt, '-b', mac, '-t', 'le', '--char-read-hnd', h_fin], 15)
+                    rc2, val = _run([gt] + _prefijo_bt(args) + ['-b', mac, '-t', 'le',
+                              '--char-read-hnd', h_fin], 15)
                     leidos += 1
                     m = re.search(r'value:\s*([0-9a-f ]+)', val or '')
                     if m:
@@ -476,13 +525,16 @@ def main(argv=None):
     s = sub.add_parser('bt-scan')
     s.add_argument('--segundos', type=int, default=30)
     s.add_argument('--guardar-en')
+    s.add_argument('--hci', help='hciN (default: adaptador por defecto)')
     s.add_argument('--dry-run', action='store_true')
     pr = sub.add_parser('bt-probe')
     pr.add_argument('--mac', required=True)
+    pr.add_argument('--hci', help='hciN (default: adaptador por defecto)')
     pr.add_argument('--dry-run', action='store_true')
     g = sub.add_parser('bt-gatt')
     g.add_argument('--mac', required=True)
     g.add_argument('--max-attrs', type=int, default=20)
+    g.add_argument('--hci', help='hciN (default: adaptador por defecto)')
     g.add_argument('--dry-run', action='store_true')
     args = p.parse_args(argv)
     return {'bt-audit': bt_audit, 'bt-scan': bt_scan,
