@@ -1054,6 +1054,7 @@
   "mitm.validar_ip.invalid_ipv4": "{value} no es una IPv4 válida: {detail}",
   "multi.burst_sent": "tanda {n}/{total} enviada (inyector: {inyector})",
   "multi.capture_not_monitor": "{iface} no está en modo monitor (activa primero la interfaz de CAPTURA; el inyector va aparte)",
+  "multi.capture_only_until_cap": "deauths agotados; la captura sigue sola hasta el tope de {s}s",
   "multi.channel_count": "da un canal por BSSID (listas separadas por comas del mismo tamaño)",
   "multi.handshake_captured": "handshake capturado: {artefacto} (captura en {pcap}); crack con --tipo wifi",
   "multi.injector.local": "interfaz local {iface}",

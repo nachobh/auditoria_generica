@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.46.1] - 2026-12-19
+### Arreglado
+- `wifi-multi` trataba `--segundos` como techo y terminaba la captura en
+  cuanto se agotaban los deauths (con 16 golpes, ~2 min de los 900
+  pedidos). Ahora `--segundos` es la DURACIÓN por objetivo: agotados los
+  deauths la captura sigue sola hasta el tope sondeando el handshake, y el
+  mensaje final informa los segundos realmente transcurridos.
+- Nota de campo: el inyector RTL8821CU (rtw88) inyecta los deauth en 2.4
+  GHz pero NO en 5 GHz (0 tramas deauth en el plano de captura, rc=3 en
+  todas las tandas); en 2.4 GHz se verificaron 5760 deauth en el aire.
+
 ## [1.46.0] - 2026-12-19
 ### Añadido
 - `wifi-multi` acepta varios objetivos: `--bssid` y `--canal` admiten listas

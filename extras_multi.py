@@ -251,6 +251,7 @@ def _multi_uno(args, seco=False):
          "-w", str(base), "--output-format", "pcap,csv", args.interfaz],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         preexec_fn=_limitar_captura)
+    inicio = time.monotonic()
     fin = time.monotonic() + args.segundos
     enviados = 0
     exito = False
@@ -267,6 +268,17 @@ def _multi_uno(args, seco=False):
         while time.monotonic() < fin and not _interrumpido:
             restantes = args.golpes - enviados
             if restantes <= 0:
+                # --segundos es la DURACIÓN por objetivo, no sólo un techo:
+                # con los deauths agotados la captura sigue hasta el tope
+                # (los clientes pueden reconectar y negociar más tarde)
+                print(t("multi.capture_only_until_cap",
+                        "deauths agotados; la captura sigue sola hasta el "
+                        "tope de {s}s", s=args.segundos))
+                while time.monotonic() < fin and not _interrumpido:
+                    time.sleep(1)
+                    if _handshake(base, conversor, destino):
+                        exito = True
+                        break
                 break
             tanda = min(args.rafaga, restantes)
             orden_t = list(orden)
@@ -331,7 +343,7 @@ def _multi_uno(args, seco=False):
     print(t("multi.no_handshake",
             "sin handshake tras {n} deauth en {s}s: inconcluyente "
             "(¿clientes asociados? ¿inyector en el canal del AP?)",
-            n=enviados, s=args.segundos))
+            n=enviados, s=int(time.monotonic() - inicio)))
     return 3
 
 

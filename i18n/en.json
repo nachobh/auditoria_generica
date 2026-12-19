@@ -1054,6 +1054,7 @@
   "mitm.validar_ip.invalid_ipv4": "{value} is not a valid IPv4 address: {detail}",
   "multi.burst_sent": "burst {n}/{total} sent (injector: {inyector})",
   "multi.capture_not_monitor": "{iface} is not in monitor mode (activate the CAPTURE interface first; the injector is separate)",
+  "multi.capture_only_until_cap": "deauths exhausted; capture keeps running alone until the {s}s cap",
   "multi.channel_count": "provide one channel per BSSID (comma-separated lists of equal size)",
   "multi.handshake_captured": "handshake captured: {artefacto} (capture at {pcap}); crack with --tipo wifi",
   "multi.injector.local": "local interface {iface}",
