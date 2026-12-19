@@ -181,13 +181,14 @@ def _multi_uno(args, seco=False):
         raise ValueError(t("multi.injector_required",
                            "elige UN plano inyector: --inyector (segunda "
                            "interfaz local) o --remoto usuario@equipo"))
-    if not 1 <= args.rafaga <= 50 or not 1 <= args.golpes <= 200:
+    if not 1 <= args.rafaga <= 50 or not 0 <= args.golpes <= 200:
         raise ValueError(t("multi.invalid_bursts",
-                           "--rafaga 1..50 y --golpes 1..200"))
+                           "--rafaga 1..50 y --golpes 0..200 (0 = repetir "
+                           "cada intervalo hasta el final de la captura)"))
     if not 10 <= args.segundos <= 900:
         raise ValueError(t("multi.invalid_duration",
                            "--segundos entre 10 y 900"))
-    if args.rafaga > args.golpes:
+    if args.golpes and args.rafaga > args.golpes:
         args.rafaga = args.golpes
     if args.interfaz == args.inyector:
         raise ValueError(t("multi.same_interface",
@@ -203,7 +204,9 @@ def _multi_uno(args, seco=False):
             "el handshake",
             secs=args.segundos, iface=args.interfaz, canal=args.canal,
             bssid=args.bssid, inyector=describe, rafaga=args.rafaga,
-            golpes=args.golpes, intervalo=args.intervalo))
+            golpes=(args.golpes or t("multi.until_end_label",
+                                     "hasta el final de la captura")),
+            intervalo=args.intervalo))
         print("  " + " ".join(orden))
         return 0
     airodump = shutil.which("airodump-ng")
@@ -267,7 +270,7 @@ def _multi_uno(args, seco=False):
                     "conectado (conecta un dispositivo y repite)"))
         while time.monotonic() < fin and not _interrumpido:
             restantes = args.golpes - enviados
-            if restantes <= 0:
+            if args.golpes and restantes <= 0:
                 # --segundos es la DURACIÓN por objetivo, no sólo un techo:
                 # con los deauths agotados la captura sigue hasta el tope
                 # (los clientes pueden reconectar y negociar más tarde)
@@ -280,7 +283,8 @@ def _multi_uno(args, seco=False):
                         exito = True
                         break
                 break
-            tanda = min(args.rafaga, restantes)
+            tanda = min(args.rafaga, restantes) if args.golpes \
+                else args.rafaga
             orden_t = list(orden)
             for i, v in enumerate(orden_t):  # rafaga efectiva por tanda
                 if v == "--golpes":
@@ -302,9 +306,15 @@ def _multi_uno(args, seco=False):
                         "fallo enviando la tanda; sigue la captura, "
                         "revisa el plano inyector"))
             enviados += tanda
-            print(t("multi.burst_sent", "tanda {n}/{total} enviada "
-                    "(inyector: {inyector})",
-                    n=enviados, total=args.golpes, inyector=describe))
+            if args.golpes:
+                print(t("multi.burst_sent", "tanda {n}/{total} enviada "
+                        "(inyector: {inyector})",
+                        n=enviados, total=args.golpes, inyector=describe))
+            else:
+                print(t("multi.burst_sent_open",
+                        "tanda {n} enviada ({r} deauth; se repiten hasta "
+                        "el final de la captura; inyector: {inyector})",
+                        n=enviados, r=tanda, inyector=describe))
             hasta = min(time.monotonic() + args.intervalo, fin)
             while time.monotonic() < hasta and not _interrumpido:
                 time.sleep(1)

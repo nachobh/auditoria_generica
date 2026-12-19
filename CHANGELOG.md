@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.47.0] - 2026-12-19
+### Añadido
+- `wifi-multi --golpes 0` (nuevo por defecto en el menú): las tandas de
+  deauth se repiten cada `--intervalo` hasta el final de la captura, así
+  que `--segundos` pasa a ser el único tiempo a elegir por objetivo.
+
 ## [1.46.1] - 2026-12-19
 ### Arreglado
 - `wifi-multi` trataba `--segundos` como techo y terminaba la captura en

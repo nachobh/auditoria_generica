@@ -211,6 +211,28 @@ class Ejecucion(unittest.TestCase):
         self.assertEqual(rc, 3)
         self.assertIn("inconcluyente", buf.getvalue())
 
+    def test_golpes_cero_repite_hasta_el_final(self):
+        # --golpes 0: las tandas se repiten cada intervalo hasta que la
+        # captura llega a su tope (--segundos manda)
+        _bin(self.bin, "hcxpcapngtool", STUB_HCX_VACIO)
+        contador = Path(self.tmp.name) / "golpes.txt"
+        _bin(self.bin, "cuenta",
+             "#!/usr/bin/env bash\necho x >> '%s'\n" % contador)
+        argv = ["wifi-multi", "--interfaz", "wlan0mon", "--bssid", B,
+                "--canal", "6", "--inyector", "wlan1mon", "--golpes", "0",
+                "--rafaga", "1", "--intervalo", "2", "--segundos", "10"]
+        with mock.patch.dict(os.environ, dict(AUDITOR_IDIOMA="es",
+                                              **self._entorno())), \
+                mock.patch.object(extras_multi, "_modo_monitor",
+                                  lambda i: "monitor"), \
+                mock.patch.object(extras_multi, "_orden_inyector",
+                                  return_value=([str(self.bin / "cuenta")],
+                                                None, "stub")):
+            rc = extras_multi.main(argv)
+        self.assertEqual(rc, 3)
+        n = len(contador.read_text().splitlines()) if contador.exists() else 0
+        self.assertGreaterEqual(n, 3)
+
     def test_pmkid_solo_no_es_handshake(self):
         stub = self.bin / "hcx_pmkid"
         stub.write_text("#!/bin/sh\n"
