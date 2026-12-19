@@ -31,6 +31,17 @@ def _limitar_captura():
     os.setpgrp()
 
 
+def _home_usuario():
+    """Home del usuario que invoca: bajo sudo Path.home() sería /root y las
+    capturas acabarían en /root/capturas_wifi, fuera de la vista del usuario."""
+    if os.geteuid() == 0 and os.environ.get("SUDO_USER"):
+        try:
+            import pwd
+            return Path(pwd.getpwnam(os.environ["SUDO_USER"]).pw_dir)
+        except KeyError:
+            pass
+    return Path.home()
+
 def _modo_monitor(interfaz):
     iw = shutil.which("iw") or shutil.which("iw", path="/usr/sbin")
     if not iw:
@@ -228,7 +239,7 @@ def _multi_uno(args, seco=False):
                            "{iface} (inyector) no está en modo monitor",
                            iface=args.inyector))
     os.umask(0o077)
-    carpeta = Path.home() / "capturas_wifi"
+    carpeta = _home_usuario() / "capturas_wifi"
     carpeta.mkdir(exist_ok=True)
     base = carpeta / f"wifi-multi_{time.strftime('%Y%m%d-%H%M%S')}"
     (base.parent / (base.name + "-01.cap")).touch()  # t=0: existe = arrancó

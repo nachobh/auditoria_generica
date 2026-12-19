@@ -102,6 +102,25 @@ class Planes(unittest.TestCase):
                                     seco=True)
 
 
+
+class HomeBajoSudo(unittest.TestCase):
+    # bajo sudo, Path.home() es /root y las capturas acababan en
+    # /root/capturas_wifi, fuera de la vista del usuario que invoca
+
+    def test_con_sudo_usa_el_home_del_invocador(self):
+        with mock.patch.object(extras_multi.os, "geteuid", return_value=0), \
+                mock.patch.dict(os.environ, {"SUDO_USER": "ignacia"}), \
+                mock.patch("pwd.getpwnam",
+                           return_value=type("P", (),
+                                             {"pw_dir": "/home/ignacia"})()):
+            self.assertEqual(str(extras_multi._home_usuario()),
+                             "/home/ignacia")
+
+    def test_sin_sudo_es_path_home(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(extras_multi._home_usuario(), Path.home())
+
+
 class ListasObjetivos(Planes):
     # v1.46.0: --bssid/--canal admiten listas por comas (espacios ignorados)
     def test_lista_comas_espacios_y_pares(self):

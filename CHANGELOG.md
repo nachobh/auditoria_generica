@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.47.1] - 2026-12-19
+### Arreglado
+- Capturas y registros bajo `sudo` acababan en `/root` (`Path.home()` es el
+  home del root, no del usuario que invoca): `wifi-multi`, `wifi-captura`,
+  `wifi-analizar` y el monitor diferido usan ahora el home del `SUDO_USER`
+  para `capturas_wifi`, `auditoria_logs` y el directorio inicial de rutas.
+
 ## [1.47.0] - 2026-12-19
 ### Añadido
 - `wifi-multi --golpes 0` (nuevo por defecto en el menú): las tandas de

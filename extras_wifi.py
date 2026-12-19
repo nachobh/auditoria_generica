@@ -26,6 +26,19 @@ MAC = re.compile(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}\Z")
 IFACE = re.compile(r"[A-Za-z0-9_.-]+\Z")
 
 
+
+def _home_usuario():
+    """Home del usuario que invoca: bajo sudo Path.home() sería /root y las
+    capturas acabarían en /root/capturas_wifi, fuera de la vista del usuario."""
+    if os.geteuid() == 0 and os.environ.get("SUDO_USER"):
+        try:
+            import pwd
+            return Path(pwd.getpwnam(os.environ["SUDO_USER"]).pw_dir)
+        except KeyError:
+            pass
+    return Path.home()
+
+
 def limitar_log():
     resource.setrlimit(resource.RLIMIT_FSIZE, (1024 * 1024, 1024 * 1024))
 
@@ -174,7 +187,7 @@ def pmkid(interfaz, bssid, canal, banda=None, segundos=30, salida=None, seco=Fal
     elif os.environ.get("SUDO_USER"):
         base = Path(pwd.getpwnam(os.environ["SUDO_USER"]).pw_dir) / "capturas_wifi"
     else:
-        base = Path.home() / "capturas_wifi"
+        base = _home_usuario() / "capturas_wifi"
     if base.is_symlink():
         raise ValueError((t('wifi.pmkid.symlink_output', 'la salida no puede ser un enlace simbólico')))
     base.mkdir(parents=True, exist_ok=True)
@@ -893,7 +906,7 @@ def wifi_connect(ssid, clave, interfaz=None, script=None, espera=25,
     if interfaz != (t('wifi.wifi_connect.default_wifi', '(la WiFi por defecto)')) and \
             _modo_interfaz(interfaz) == "monitor":
         raise ValueError((t('wifi.wifi_connect.monitor_active', "'{value}' está en modo monitor; primero wifi-monitor --accion desactivar", value=interfaz)))
-    destino = Path(script) if script else Path.home() / (
+    destino = Path(script) if script else _home_usuario() / (
         "wifi-" + re.sub(r"[^A-Za-z0-9._-]", "_", ssid) + ".sh")
     if seco:
         print(('Plan: ' + t('wifi.wifi_connect.plan', 'conectar {value} a «{detail}» por nmcli (o wpa_cli si no hay NetworkManager) y grabar el guion de reconexión en {extra}', value=interfaz, detail=ssid, extra=destino)))
@@ -1259,7 +1272,7 @@ def _dir_listas():
                     / "auditoria_logs" / "monitor_diferido")
         except KeyError:
             pass
-    return Path.home() / "auditoria_logs" / "monitor_diferido"
+    return _home_usuario() / "auditoria_logs" / "monitor_diferido"
 
 
 def wifi_escanear(interfaz, banda="abg", segundos=20, forzar=False, seco=False,
@@ -1425,7 +1438,7 @@ def wifi_wpsplinter(interfaz, ssid, salida=None, seco=False):
     if salida:
         destino = Path(salida).expanduser()
     else:
-        inicio = Path.home()
+        inicio = _home_usuario()
         usuario = os.environ.get("SUDO_USER")
         if usuario and os.geteuid() == 0:
             try:
@@ -1462,7 +1475,7 @@ def _carpeta_capturas(prefijo, salida=None):
     elif os.environ.get("SUDO_USER"):
         base = Path(pwd.getpwnam(os.environ["SUDO_USER"]).pw_dir) / "capturas_wifi"
     else:
-        base = Path.home() / "capturas_wifi"
+        base = _home_usuario() / "capturas_wifi"
     if base.is_symlink():
         raise ValueError((t('wifi.carpeta_capturas.symlink_output', 'la salida no puede ser un enlace simbólico')))
     base.mkdir(parents=True, exist_ok=True)
