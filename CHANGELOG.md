@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.47.2] - 2026-12-19
+### Arreglado
+- Bajo `sudo` el trabajo de búsqueda (directorio con `hashcat.pot`,
+  `password.txt`, `resultado.txt`) seguía creándose en `/root/auditoria_logs`
+  porque `DIR_BASE` usaba `$HOME` a secas. Nuevo `dir_base_defecto()` resuelve
+  la casa del `SUDO_USER` (misma regla que ya aplicaba `mon_diferido_dir`, que
+  ahora la reutiliza; `AUDITORIA_DIR`/`AUDITOR_LOGS` siguen mandando).
+- `resumen_final` hacía `cat` de un `password.txt` inexistente al interrumpirse
+  la búsqueda antes de hallar candidato (error `cat: .../password.txt: No such
+  file or directory` en claro).
+- Los registros de `bt-scan` seguían yendo a `~` del root bajo sudo.
+
 ## [1.47.1] - 2026-12-19
 ### Arreglado
 - Capturas y registros bajo `sudo` acababan en `/root` (`Path.home()` es el

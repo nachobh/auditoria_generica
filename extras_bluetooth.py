@@ -50,6 +50,18 @@ LMP_VERSION = {0: '1.0b', 1: '1.1', 2: '1.2', 3: '2.0+EDR', 4: '2.1+EDR',
                10: '5.1', 11: '5.2', 12: '5.3', 13: '5.4'}
 
 
+
+def _home_usuario():
+    """Home del usuario que invoca: bajo sudo expanduser('~') sería /root."""
+    if os.geteuid() == 0 and os.environ.get("SUDO_USER"):
+        try:
+            import pwd
+            return pwd.getpwnam(os.environ["SUDO_USER"]).pw_dir
+        except KeyError:
+            pass
+    return os.path.expanduser("~")
+
+
 def _binario(nombre):
     from shutil import which
     return which(nombre)
@@ -313,7 +325,7 @@ def main_seguro_local(func):
 
 
 def _dir_listas():
-    d = os.path.join(os.path.expanduser('~'), 'auditoria_logs')
+    d = os.path.join(_home_usuario(), 'auditoria_logs')
     os.makedirs(d, exist_ok=True)
     return d
 

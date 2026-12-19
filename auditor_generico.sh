@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.47.1"
+VERSION="1.47.2"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -24,7 +24,18 @@ JOHN_RUN=$(dirname -- "$JOHN")
 RC_BIN="${AUDITOR_RAINBOW:-$SCRIPT_DIR/rainbowcrack/bin}"
 [ -x "$RC_BIN/rcrack" ] || RC_BIN=$(dirname -- "$(command -v rcrack 2>/dev/null || printf 'x')")
 RC_TAB="${RC_TABLAS:-${AUDITOR_RAINBOW_TABLES:-$SCRIPT_DIR/rainbowcrack/tables}}"
-DIR_BASE="${AUDITORIA_DIR:-${AUDITOR_LOGS:-$HOME/auditoria_logs}}"
+dir_base_defecto(){
+  # bajo sudo, $HOME es la casa de root: los trabajos y sus password.txt
+  # acabarían en /root, fuera de la vista del usuario que invoca
+  local base="${AUDITORIA_DIR:-${AUDITOR_LOGS:-${HOME:-/}/auditoria_logs}}"
+  if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ -z "${AUDITORIA_DIR:-}" ] && [ -z "${AUDITOR_LOGS:-}" ]; then
+    local uh
+    uh=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)
+    [ -n "$uh" ] && base="$uh/auditoria_logs"
+  fi
+  printf '%s' "$base"
+}
+DIR_BASE="$(dir_base_defecto)"
 
 [ -d /opt/rocm/lib ] && export LD_LIBRARY_PATH="/opt/rocm/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 if [ -n "${AUDITOR_PERL5LIB:-}" ]; then
@@ -1484,7 +1495,7 @@ guardar_resultado(){
 
 resumen_final(){
   local pass ver rc ver_txt fase_publica
-  pass=$(cat "$PASSFILE")
+  pass=$(cat "$PASSFILE" 2>/dev/null || true)
   if [ -n "$pass" ]; then
     if [ "$GUARDAR_SECRETOS" -eq 1 ] || [ "$MOSTRAR_SECRETOS" -eq 1 ]; then
       { local _i18n_text=; t _i18n_text bash.resumen_final.candidate_found 'CANDIDATO ENCONTRADO'; ok "$_i18n_text: $pass"; }
@@ -1990,13 +2001,7 @@ mon_retrasar_marcar(){
 mon_diferido_dir(){
   # logs del ciclo diferido: bajo AUDITORIA_DIR si existe; como root, la
   # casa del SUDO_USER (el ~ de root haría el log ilegible para el usuario)
-  local base_dir="${AUDITORIA_DIR:-${AUDITOR_LOGS:-$HOME/auditoria_logs}}"
-  if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ -z "${AUDITORIA_DIR:-}" ]; then
-    local uh
-    uh=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)
-    [ -n "$uh" ] && base_dir="$uh/auditoria_logs"
-  fi
-  printf '%s/monitor_diferido' "$base_dir"
+  printf '%s/monitor_diferido' "$(dir_base_defecto)"
 }
 
 eventos_log(){ printf '%s/eventos.log' "$(dirname -- "$(mon_diferido_dir)")"; }

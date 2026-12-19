@@ -18,6 +18,46 @@ import extras_wifi
 SCRIPT = Path(__file__).resolve().parent / "auditor_generico.sh"
 
 
+
+def _extraer_funcion(nombre):
+    """Saca del script la función de shell `nombre` (de su def hasta el })."""
+    extracto = subprocess.run(
+        ["bash", "-c",
+         "sed -n '/^%s()/,/^}/p' '%s'" % (nombre, SCRIPT)],
+        capture_output=True, text=True, check=True).stdout
+    assert extracto.strip(), "función %s no encontrada" % nombre
+    return extracto
+
+
+class DirBaseBajoSudoTests(unittest.TestCase):
+    # bajo sudo, $HOME es /root y los trabajos (con su password.txt) acababan
+    # en /root/auditoria_logs, ilegibles para el usuario que invoca
+
+    def test_root_con_sudo_user_usa_la_casa_del_invocador(self):
+        fn = _extraer_funcion("dir_base_defecto")
+        entorno = dict(os.environ)
+        entorno.pop("AUDITORIA_DIR", None)
+        entorno.pop("AUDITOR_LOGS", None)
+        proceso = subprocess.run(
+            ["bash", "-c",
+             'SUDO_USER=$(id -un); id(){ echo 0; }; HOME=/root; '
+             'eval "$FN"; dir_base_defecto'],
+            capture_output=True, text=True, check=True,
+            env=dict(entorno, FN=fn))
+        self.assertEqual(proceso.stdout.strip(),
+                         os.path.expanduser("~") + "/auditoria_logs")
+
+    def test_auditoria_dir_manda_sobre_todo(self):
+        fn = _extraer_funcion("dir_base_defecto")
+        proceso = subprocess.run(
+            ["bash", "-c",
+             'SUDO_USER=$(id -un); id(){ echo 0; }; HOME=/root; '
+             'export AUDITORIA_DIR=/tmp/mis_logs; eval "$FN"; dir_base_defecto'],
+            capture_output=True, text=True, check=True,
+            env=dict(os.environ, FN=fn))
+        self.assertEqual(proceso.stdout.strip(), "/tmp/mis_logs")
+
+
 class DiarioEventosTests(unittest.TestCase):
     def test_cli_muestra_diario_y_respeta_lineas(self):
         with tempfile.TemporaryDirectory() as td:
