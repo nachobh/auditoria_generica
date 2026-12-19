@@ -7,6 +7,7 @@ Orange Pi del banco). La captura no cambia de modo ni pierde balizas; el
 inyector puede colocarse junto al AP. Sin secretos en pantalla: la contraseña
 SSH viaja solo por la variable SSHPASS."""
 import argparse
+import copy
 import os
 import re
 import shutil
@@ -100,7 +101,8 @@ def _handshake(base, conversor, destino):
 
 def _orden_inyector(args, script_dir):
     """(orden, env_extra, describe) del plano que lanza los deauth."""
-    base = ["--bssid", args.bssid, "--golpes", str(args.rafaga)]
+    base = ["--bssid", args.bssid, "--golpes", str(args.rafaga),
+            "--canal", str(args.canal)]
     if args.cliente:
         base += ["--cliente", args.cliente]
     if args.inyector:
@@ -132,6 +134,44 @@ def _orden_inyector(args, script_dir):
 
 
 def wifi_multi(args, seco=False):
+    # --bssid y --canal admiten listas separadas por comas (espacios
+    # ignorados): el multi-ataque recorre los objetivos de uno en uno con el
+    # mismo presupuesto (--golpes y --segundos son POR objetivo)
+    bssids = [b.strip().upper() for b in (args.bssid or "").split(",")
+              if b.strip()]
+    canales = [c.strip() for c in str(args.canal or "").split(",")
+               if c.strip()]
+    if not bssids:
+        raise ValueError(t("multi.invalid_bssid", "BSSID inválido"))
+    if len(canales) == 1 and len(bssids) > 1:
+        canales = canales * len(bssids)
+    if len(canales) != len(bssids):
+        raise ValueError(t("multi.channel_count",
+                           "da un canal por BSSID (listas separadas por "
+                           "comas del mismo tamaño)"))
+    for b in bssids:
+        if not BSSID_RE.match(b):
+            raise ValueError(t("multi.invalid_bssid", "BSSID inválido")
+                             + f": {b}")
+    rcs = []
+    for idx, (b, c) in enumerate(zip(bssids, canales), 1):
+        if len(bssids) > 1:
+            print(t("multi.target_progress", "objetivo {i}/{n}: {b} "
+                    "(canal {c})", i=idx, n=len(bssids), b=b, c=c))
+        sub = copy.copy(args)
+        sub.bssid, sub.canal = b, int(c)
+        rcs.append(_multi_uno(sub, seco))
+        if _interrumpido:
+            break
+    if len(bssids) > 1:
+        print(t("multi.summary", "resumen por objetivo: {det}",
+                det=", ".join(f"{b}={r}" for b, r in zip(bssids, rcs))))
+    if 0 in rcs:
+        return 0
+    return rcs[-1] if rcs else 3
+
+
+def _multi_uno(args, seco=False):
     script_dir = Path(__file__).resolve().parent
     if not BSSID_RE.match(args.bssid or ""):
         raise ValueError(t("multi.invalid_bssid", "BSSID inválido"))
@@ -302,7 +342,7 @@ def main(argv=None):
     m.add_argument("--interfaz", required=True,
                    help="interfaz de CAPTURA (monitor)")
     m.add_argument("--bssid", required=True)
-    m.add_argument("--canal", required=True, type=int)
+    m.add_argument("--canal", required=True)
     m.add_argument("--cliente")
     m.add_argument("--inyector", help="segunda interfaz local (monitor)")
     m.add_argument("--remoto", help="usuario@equipo con el auditor (SSH)")

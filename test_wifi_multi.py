@@ -101,6 +101,47 @@ class Planes(unittest.TestCase):
             extras_multi.wifi_multi(self._args(inyector="wlan0mon"),
                                     seco=True)
 
+
+class ListasObjetivos(Planes):
+    # v1.46.0: --bssid/--canal admiten listas por comas (espacios ignorados)
+    def test_lista_comas_espacios_y_pares(self):
+        vistos = []
+
+        def fake_uno(sub, seco):
+            vistos.append((sub.bssid, sub.canal))
+            return 3
+
+        args = self._args(inyector="wlan1mon",
+                          bssid="02:11:22:33:44:55, aa:bb:cc:dd:ee:ff",
+                          canal=" 6 , 40 ")
+        with mock.patch.object(extras_multi, "_multi_uno", fake_uno):
+            rc = extras_multi.wifi_multi(args, seco=True)
+        self.assertEqual(rc, 3)
+        self.assertEqual(vistos, [("02:11:22:33:44:55", 6),
+                                  ("AA:BB:CC:DD:EE:FF", 40)])
+
+    def test_un_canal_difundido_y_rc0_si_alguno_triunfa(self):
+        vistos = []
+
+        def fake_uno(sub, seco):
+            vistos.append(sub.bssid)
+            return 0 if len(vistos) == 2 else 3
+
+        args = self._args(inyector="wlan1mon",
+                          bssid="02:11:22:33:44:55,AA:BB:CC:DD:EE:FF",
+                          canal=6)
+        with mock.patch.object(extras_multi, "_multi_uno", fake_uno):
+            rc = extras_multi.wifi_multi(args, seco=True)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(vistos), 2)
+
+    def test_listas_de_longitud_distinta_se_rechazan(self):
+        with self.assertRaises(ValueError):
+            extras_multi.wifi_multi(self._args(
+                inyector="wlan1mon",
+                bssid="02:11:22:33:44:55,AA:BB:CC:DD:EE:FF",
+                canal="6,40,100"), seco=True)
+
     def test_orden_remoto_sshpass_sin_clave(self):
         args = self._args(remoto="root@10.0.0.9")
         with mock.patch.dict(os.environ, {}, clear=True):

@@ -1,7 +1,25 @@
 # Changelog
 
-Formato [Keep a Changelog](https://keepachangelog.com/es/1.1.0/),
-versionado según [SemVer](https://semver.org/lang/es/).
+## [1.46.0] - 2026-12-19
+### Añadido
+- `wifi-multi` acepta varios objetivos: `--bssid` y `--canal` admiten listas
+  separadas por comas (los espacios se ignoran; un solo canal se difunde a
+  todos los BSSID). El presupuesto (`--golpes`, `--segundos`) es POR
+  objetivo y al final se imprime el resumen `BSSID=rc` por objetivo.
+- En el menú guiado del multi-ataque, el prompt de BSSID admite listas y
+  «escanear» permite elegir varios números separados por comas
+  («Número de los objetivos (0 = no elegir, varios = separar por comas)»).
+- Los prompts de interfaz monitor ganan la opción 4) «listar interfaces de
+  red» (ip -br link + modos iw dev): ya no hay que recordar el nombre de la
+  segunda tarjeta.
+- `wifi-deauth` acepta `--canal` y lo fija con `iw` antes de inyectar;
+  `wifi-multi` se lo pasa. Sin esto el inyector disparaba en el canal en que
+  hubiera quedado su monitor (rc=3 fantasma observado en vivo).
+### Arreglado
+- `--yes`/`-y`, documentado como global de confirmación, era rechazado
+  por el argparse de los módulos al lanzarlos con `--tipo wifi-*`
+  directo: `despachar_extra` lo consume ahora igual que el resto de
+  despachadores.
 
 ## [1.45.1] - 2026-12-19
 ### Añadido (segundo adaptador Bluetooth)

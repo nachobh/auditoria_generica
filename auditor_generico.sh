@@ -2,7 +2,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-VERSION="1.45.1"
+VERSION="1.46.0"
 SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 WL_DIR="${AUDITOR_WORDLISTS:-$SCRIPT_DIR/wordlists}"
 
@@ -1614,17 +1614,36 @@ escanear_ultima_lista(){
 
 escanear_elegir(){
   # presenta la lista de APs (formato del módulo wifi-escanear) y guarda el
-  # objetivo elegido en memoria
+  # objetivo elegido en memoria; con MULTI_OBJETIVOS=1 admite varios números
+  # separados por comas (espacios ignorados) y rellena OBJ_BSSID_LISTA/
+  # OBJ_CANAL_LISTA además del objetivo único (el primero, para memoria)
   local salida=$1 interfaz=$2 numero linea bssid canal resto
+  OBJ_BSSID_LISTA=""; OBJ_CANAL_LISTA=""
   while true; do
     { local _i18n_text_a=; t _i18n_text_a bash.escanear_elegir.targets_seen_signal 'Objetivos vistos (por señal):'; printf '\n%s\n' "$_i18n_text_a"; }
     local _i18n_channel=
     t _i18n_channel wifi.scan.channel_column canal
     printf '%s\n' "$salida" | awk -v channel="$_i18n_channel" '$1=="AP"{printf "  %s) %s  BSSID %s  %s %s  %s dBm\n", $2, substr($0, index($0,$6)), $3, channel, $4, $5}'
+    if [ "${MULTI_OBJETIVOS:-0}" = 1 ]; then
+      numero=$({ local _i18n_text=; t _i18n_text bash.escanear_elegir.target_numbers_choose 'Número de los objetivos (0 = no elegir, varios = separar por comas)'; preguntar "$_i18n_text" '1'; })
+      numero=${numero//[[:space:]]/}
+      [ "$numero" = 0 ] && return 1
+      local nn primera=""
+      for nn in ${numero//,/ }; do
+        linea=$(printf '%s\n' "$salida" | awk -v n="$nn" '$1=="AP" && $2==n {print; exit}')
+        [ -n "$linea" ] || { { local _i18n_text=; t _i18n_text bash.escanear_elegir.number_listed 'número fuera de la lista'; err "$_i18n_text"; }; continue; }
+        [ -n "$primera" ] || primera="$linea"
+        OBJ_BSSID_LISTA+="${OBJ_BSSID_LISTA:+,}$(printf '%s' "$linea" | awk '{print $3}')"
+        OBJ_CANAL_LISTA+="${OBJ_CANAL_LISTA:+,}$(printf '%s' "$linea" | awk '{print $4}')"
+      done
+      [ -n "$OBJ_BSSID_LISTA" ] || continue
+      linea="$primera"
+    else
     numero=$({ local _i18n_text=; t _i18n_text bash.escanear_elegir.target_number_choose 'Número del objetivo (0 = no elegir)'; preguntar "$_i18n_text" '1'; })
     [ "$numero" = 0 ] && return 1
     linea=$(printf '%s\n' "$salida" | awk -v n="$numero" '$1=="AP" && $2==n {print; exit}')
     [ -n "$linea" ] || { { local _i18n_text=; t _i18n_text bash.escanear_elegir.number_listed 'número fuera de la lista'; err "$_i18n_text"; }; continue; }
+    fi
     bssid=$(printf '%s' "$linea" | awk '{print $3}')
     canal=$(printf '%s' "$linea" | awk '{print $4}')
     resto=$(printf '%s' "$linea" | awk '{out=""; for(i=6;i<=NF;i++) out=out (i>6?" ":"") $i; print out}')
@@ -1727,6 +1746,48 @@ preguntar_bssid(){
       return 0
     fi
     { local _i18n_text=; t _i18n_text bash.preguntar_bssid.invalid_bssid_aa 'BSSID inválido: usa AA:BB:CC:DD:EE:FF, deja vacío para reutilizar el objetivo en memoria o escribe '"'"'escanear'"'"''; err "$_i18n_text"; }
+  done
+}
+
+preguntar_bssids(){
+  # variante multi de preguntar_bssid: lista separada por comas (espacios
+  # ignorados). Devuelve «BSSID@canal,...» cuando los canales vienen del
+  # escaneo y «BSSID,...» en la entrada manual (quien llama preguntará los
+  # canales en ese caso)
+  local r b ok out
+  while true; do
+    r=$({ local _i18n_text=; t _i18n_text bash.preguntar_bssids.bssids_authorized_aps 'BSSID de los APs autorizados, separados por comas ("escanear" para elegir objetivos)'; preguntar "$_i18n_text" "$OBJ_BSSID"; }) || {
+      printf '%s' "$r"; return 0; }
+    r=${r//[[:space:]]/}
+    case "$r" in
+      escanear|ESCANEAR|E)
+        MULTI_OBJETIVOS=1
+        escanear_objetivo 1>&2 || true
+        MULTI_OBJETIVOS=0
+        if [ -n "${OBJ_BSSID_LISTA:-}" ]; then
+          printf '%s' "$(paste -sd, - < <(paste -d'@' <(printf '%s' "$OBJ_BSSID_LISTA" | tr ',' '\n') <(printf '%s' "$OBJ_CANAL_LISTA" | tr ',' '\n')))"
+          return 0
+        fi
+        continue;;
+    esac
+    ok=1; out=""
+    local -a _parts
+    IFS=',' read -ra _parts <<< "$r"
+    for b in "${_parts[@]}"; do
+      [ -n "$b" ] || continue
+      if [[ "$b" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]]; then
+        out+="${out:+,}${b^^}"
+      else
+        ok=0; break
+      fi
+    done
+    if [ "$ok" = 1 ] && [ -n "$out" ]; then
+      OBJ_BSSID=${out%%,*}
+      guardar_objetivo
+      printf '%s' "$out"
+      return 0
+    fi
+    { local _i18n_text=; t _i18n_text bash.preguntar_bssids.invalid_bssids_aa 'BSSID(s) inválido(s): usa AA:BB:CC:DD:EE:FF separados por comas, deja vacío para reutilizar el objetivo en memoria o escribe '"'"'escanear'"'"''; err "$_i18n_text"; }
   done
 }
 
@@ -2148,23 +2209,37 @@ exit $rc'
   return $rc
 }
 
+listar_interfaces_red(){
+  # opción 4 de los prompts de interfaz: nadie debería tener que recordar
+  # el nombre de su segunda tarjeta de memoria
+  { local _i18n_text=; t _i18n_text bash.listar_interfaces.network_interfaces_title 'Interfaces de red:'; printf '\n%s\n' "$_i18n_text"; } >&2
+  ip -br link show 2>/dev/null | sed 's/^/  /' >&2
+  { local _i18n_text=; t _i18n_text bash.listar_interfaces.wifi_modes_title 'Modos WiFi (iw dev):'; printf '%s\n' "$_i18n_text"; } >&2
+  iw dev 2>/dev/null | awk '$1=="Interface"{n=$2} $1=="type"{print "  " n " -> " $2}' >&2
+  printf '\n' >&2
+}
+
 preguntar_interfaz_mon(){
   local r def
+  while true; do
   refrescar_monitor
   if [ -n "$OBJ_MON" ]; then
     def="$OBJ_MON"
-    { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d= _i18n_field_value=; printf -v _i18n_field_value %s "$def"; t _i18n_text_a bash.preguntar_interfaz_mon.monitor_interface 'Interfaz monitor:'; t _i18n_text_b wifi.monitor.current_interface 'usar «{value}»' value "$_i18n_field_value"; t _i18n_text_c bash.preguntar_interfaz_mon.activate_puts_monitor 'activar (la pone en monitor ahora)'; t _i18n_text_d bash.preguntar_interfaz_mon.delay_monitor_during 'retrasar (monitor solo durante la prueba; la red vuelve sola)'; printf '%s\n  1) %s\n  2) %s\n  3) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d"; } >&2
-    r=$({ local _i18n_text=; t _i18n_text bash.preguntar_interfaz_mon.interface_name '{value} (1/2/3 o nombre de interfaz)' value "$1"; preguntar "$_i18n_text" "$def"; })
+    { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d= _i18n_text_e= _i18n_field_value=; printf -v _i18n_field_value %s "$def"; t _i18n_text_a bash.preguntar_interfaz_mon.monitor_interface 'Interfaz monitor:'; t _i18n_text_b wifi.monitor.current_interface 'usar «{value}»' value "$_i18n_field_value"; t _i18n_text_c bash.preguntar_interfaz_mon.activate_puts_monitor 'activar (la pone en monitor ahora)'; t _i18n_text_d bash.preguntar_interfaz_mon.delay_monitor_during 'retrasar (monitor solo durante la prueba; la red vuelve sola)'; t _i18n_text_e bash.preguntar_interfaz_mon.list_network_interfaces 'listar interfaces de red'; printf '%s\n  1) %s\n  2) %s\n  3) %s\n  4) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d" "$_i18n_text_e"; } >&2
+    r=$({ local _i18n_text=; t _i18n_text bash.preguntar_interfaz_mon.interface_name '{value} (1/2/3/4 o nombre de interfaz)' value "$1"; preguntar "$_i18n_text" "$def"; })
   else
     def=wlan0mon
-    { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d= _i18n_field_value=; printf -v _i18n_field_value %s "$def"; t _i18n_text_a bash.preguntar_interfaz_mon.monitor_interface_active 'Interfaz monitor — sin monitor activo:'; t _i18n_text_b wifi.monitor.current_interface 'usar «{value}»' value "$_i18n_field_value"; t _i18n_text_c bash.preguntar_interfaz_mon.activate_puts_monitor 'activar (la pone en monitor ahora)'; t _i18n_text_d bash.preguntar_interfaz_mon.delay_monitor_during 'retrasar (monitor solo durante la prueba; la red vuelve sola)'; printf '%s\n  1) %s\n  2) %s\n  3) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d"; } >&2
-    r=$({ local _i18n_text=; t _i18n_text wifi.monitor.inactive_interface_prompt '{value} — 1/2/3 o nombre de interfaz' value "$1"; preguntar "$_i18n_text" "$def"; })
+    { local _i18n_text_a= _i18n_text_b= _i18n_text_c= _i18n_text_d= _i18n_text_e= _i18n_field_value=; printf -v _i18n_field_value %s "$def"; t _i18n_text_a bash.preguntar_interfaz_mon.monitor_interface_active 'Interfaz monitor — sin monitor activo:'; t _i18n_text_b wifi.monitor.current_interface 'usar «{value}»' value "$_i18n_field_value"; t _i18n_text_c bash.preguntar_interfaz_mon.activate_puts_monitor 'activar (la pone en monitor ahora)'; t _i18n_text_d bash.preguntar_interfaz_mon.delay_monitor_during 'retrasar (monitor solo durante la prueba; la red vuelve sola)'; t _i18n_text_e bash.preguntar_interfaz_mon.list_network_interfaces 'listar interfaces de red'; printf '%s\n  1) %s\n  2) %s\n  3) %s\n  4) %s\n' "$_i18n_text_a" "$_i18n_text_b" "$_i18n_text_c" "$_i18n_text_d" "$_i18n_text_e"; } >&2
+    r=$({ local _i18n_text=; t _i18n_text wifi.monitor.inactive_interface_prompt '{value} — 1/2/3/4 o nombre de interfaz' value "$1"; preguntar "$_i18n_text" "$def"; })
   fi
   case "$r" in
     1) r=$def;;
     2) r=activar;;
     3) r=retrasar;;
+    4) listar_interfaces_red; continue;;
   esac
+  break
+  done
   case "$r" in
     activar) activar_monitor_aqui; return;;
     # el centinela @retrasar@<base> viaja dentro del valor devuelto porque
@@ -3665,8 +3740,26 @@ guia_extra(){
     53)
       tipo=wifi-multi
       parametros+=(--interfaz "$({ local _i18n_text=; t _i18n_text bash.guia_extra.multi_capture_iface 'Interfaz de CAPTURA (monitor en el canal del AP)'; preguntar_interfaz_mon "$_i18n_text"; })")
-      parametros+=(--bssid "$(preguntar_bssid)")
-      parametros+=(--canal "$(preguntar_canal)")
+      pares_multi=$(preguntar_bssids)
+      bssids_multi=""; canales_multi=""; todos_con_canal=1
+      local -a _pares
+      IFS=',' read -ra _pares <<< "$pares_multi"
+      for par in "${_pares[@]}"; do
+        [ -n "$par" ] || continue
+        if [[ "$par" == *@* ]]; then
+          bssids_multi+="${bssids_multi:+,}${par%@*}"
+          canales_multi+="${canales_multi:+,}${par##*@}"
+        else
+          bssids_multi+="${bssids_multi:+,}$par"
+          todos_con_canal=0
+        fi
+      done
+      parametros+=(--bssid "$bssids_multi")
+      if [ "$todos_con_canal" = 1 ] && [ -n "$canales_multi" ]; then
+        parametros+=(--canal "$canales_multi")
+      else
+        parametros+=(--canal "$({ local _i18n_text=; t _i18n_text bash.guia_extra.multi_channel_list 'Canal de cada AP, separados por comas (mismo orden que los BSSID)'; preguntar "$_i18n_text" "$OBJ_CANAL"; })")
+      fi
       eleccion_inyector=$({ local _i18n_text=; t _i18n_text bash.guia_extra.multi_injector_choice 'Plano inyector: 1) segunda interfaz local en monitor 2) equipo remoto con el auditor (SSH)'; preguntar "$_i18n_text" 1; })
       case "$eleccion_inyector" in
         2)
@@ -3678,8 +3771,8 @@ guia_extra(){
         *)
           parametros+=(--inyector "$({ local _i18n_text=; t _i18n_text bash.guia_extra.multi_injector_iface 'Interfaz INYECTORA (monitor, distinta de la de captura)'; preguntar_interfaz_mon "$_i18n_text"; })");;
       esac
-      parametros+=(--golpes "$({ local _i18n_text=; t _i18n_text bash.guia_extra.multi_total_bursts 'Desautenticaciones totales (repartidas en tandas)'; preguntar "$_i18n_text" 8; })")
-      parametros+=(--segundos "$({ local _i18n_text=; t _i18n_text bash.guia_extra.multi_capture_seconds 'Segundos de captura (10-900)'; preguntar "$_i18n_text" 120; })");;
+      parametros+=(--golpes "$({ local _i18n_text=; t _i18n_text bash.guia_extra.multi_total_bursts 'Desautenticaciones totales por objetivo (repartidas en tandas)'; preguntar "$_i18n_text" 8; })")
+      parametros+=(--segundos "$({ local _i18n_text=; t _i18n_text bash.guia_extra.multi_capture_seconds 'Segundos de captura por objetivo (10-900)'; preguntar "$_i18n_text" 120; })");;
     44)
       tipo=wifi-mac
       parametros+=(--interfaz "$(preguntar_interfaz_wifi)")
@@ -4103,6 +4196,10 @@ despachar_extra(){
       shift 2
     elif [ "$1" = --guardar-secretos ]; then
       GUARDAR_SECRETOS=1; shift
+    elif [ "$1" = --yes ] || [ "$1" = -y ]; then
+      # flag de confirmación del wrapper: los módulos Python no lo conocen y
+      # lo rechazaban en su argparse (--tipo wifi-* directo con --yes)
+      shift
     elif [ "$1" = --mostrar-secretos ]; then
       MOSTRAR_SECRETOS=1; shift
     else

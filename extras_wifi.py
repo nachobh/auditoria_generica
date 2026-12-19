@@ -333,9 +333,11 @@ def wps_scan(interfaz, canal=None, segundos=20, seco=False):
     return 0
 
 
-def deauth(interfaz, bssid, cliente=None, golpes=10, seco=False):
+def deauth(interfaz, bssid, cliente=None, golpes=10, seco=False, canal=None):
     """Inyección de desautenticación con aireplay-ng para forzar el 4-way handshake."""
     bssid = validar_objetivo(interfaz, bssid, 1)
+    if canal is not None and not 1 <= canal <= 233:
+        raise ValueError((t('wifi.deauth.invalid_channel', 'canal fuera de 1..233')))
     if cliente is not None:
         cliente = cliente.upper()
         if not MAC.fullmatch(cliente):
@@ -349,6 +351,12 @@ def deauth(interfaz, bssid, cliente=None, golpes=10, seco=False):
     if os.geteuid() != 0:
         raise ValueError((t('wifi.deauth.monitor_required', 'requiere sudo e interfaz ya en modo monitor')))
     aireplay = binario("aireplay-ng")
+    if canal is not None:
+        # sin esto el inyector dispara en el canal en que hubiera quedado su
+        # monitor (wifi-multi conoce el canal del AP; wifi-deauth no lo fijaba)
+        iw = binario("iw")
+        subprocess.run([iw, "dev", interfaz, "set", "channel", str(canal)],
+                       capture_output=True, check=False)
     orden = [aireplay, "--ignore-negative-one", "-0", str(golpes), "-a", bssid]
     if cliente:
         orden += ["-c", cliente]
@@ -1982,6 +1990,7 @@ def main():
     deauth_parser.add_argument("--bssid", required=True)
     deauth_parser.add_argument("--cliente")
     deauth_parser.add_argument("--golpes", type=int, default=10)
+    deauth_parser.add_argument("--canal", type=int)
     deauth_parser.add_argument("--dry-run", action="store_true")
     scan_parser = sub.add_parser("wifi-wps-scan")
     scan_parser.add_argument("--interfaz", required=True)
@@ -2074,7 +2083,7 @@ def main():
                            args.limite_intentos, args.dry_run, args.pixie)
         if args.accion == "wifi-deauth":
             return deauth(args.interfaz, args.bssid, args.cliente,
-                          args.golpes, args.dry_run)
+                          args.golpes, args.dry_run, args.canal)
         if args.accion == "wifi-wps-scan":
             return wps_scan(args.interfaz, args.canal, args.segundos, args.dry_run)
         if args.accion == "wifi-escanear":
